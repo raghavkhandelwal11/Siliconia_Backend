@@ -4,19 +4,24 @@ package db
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// Open connects to PostgreSQL and checks the connection.
+// DefaultMaxConns is the pool size when DATABASE_URL does not set one.
+const DefaultMaxConns = 20
+
+// Open connects to PostgreSQL and checks the connection. A pool_max_conns
+// parameter in the URL sets the pool size (the lite server uses 10 so the API
+// and the worker stay within Postgres's 40 connections); otherwise it is 20.
 func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
-	cfg, err := pgxpool.ParseConfig(url)
+	cfg, err := poolConfig(url)
 	if err != nil {
-		return nil, fmt.Errorf("db: parse url: %w", err)
+		return nil, err
 	}
-	cfg.MaxConns = 20
 	cfg.MaxConnIdleTime = 5 * time.Minute
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
@@ -29,6 +34,17 @@ func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
 		return nil, fmt.Errorf("db: ping: %w", err)
 	}
 	return pool, nil
+}
+
+func poolConfig(url string) (*pgxpool.Config, error) {
+	cfg, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		return nil, fmt.Errorf("db: parse url: %w", err)
+	}
+	if !strings.Contains(url, "pool_max_conns=") {
+		cfg.MaxConns = DefaultMaxConns
+	}
+	return cfg, nil
 }
 
 // InTx runs fn in one transaction, committing on success and rolling back on

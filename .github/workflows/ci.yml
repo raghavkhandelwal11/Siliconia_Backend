@@ -18,9 +18,12 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with: { fetch-depth: 0 } # full history, for the migration check's diff
       - uses: actions/setup-go@v7
         with: { go-version-file: go.mod }
       - run: make lint
+      - name: Migrations are safe for rollback
+        run: scripts/check-migrations.sh "origin/${{ github.base_ref || 'main' }}"
 
   unit:
     runs-on: ubuntu-latest

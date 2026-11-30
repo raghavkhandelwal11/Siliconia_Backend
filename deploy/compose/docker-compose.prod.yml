@@ -11,6 +11,7 @@ services:
       INTERNAL_API_KEY: ${INTERNAL_API_KEY}
       NEXT_PUBLIC_TEST_MODE: "true"
     restart: unless-stopped
+    logging: { driver: json-file, options: { max-size: "10m", max-file: "3" } }
     deploy: { resources: { limits: { memory: 768m } } }
 
   caddy:
