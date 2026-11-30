@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Nightly PostgreSQL backup on the VM (cron, 02:45 IST): a compressed dump in
-# /opt/siliconics/backups, keeping the last 7. Restore with:
+# /opt/siliconics/backups, keeping the last 7 (log: backups/backup.log). Restore with:
 #   gunzip -c <file> | docker compose ... exec -T postgres psql -U siliconia siliconia
 set -euo pipefail
 ROOT=/opt/siliconics
