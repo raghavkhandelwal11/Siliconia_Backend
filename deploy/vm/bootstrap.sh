@@ -57,8 +57,7 @@ if [ ! -f "$ENV" ]; then
   set_env() { if grep -q "^$1=" "$ENV"; then sed -i "s|^$1=.*|$1=$2|" "$ENV"; else echo "$1=$2" >> "$ENV"; fi; }
   set_env APP_MODE prototype
   set_env POSTGRES_PASSWORD "$dbpw"
-  pool=""; [ "$PROFILE" = lite ] && pool="&pool_max_conns=10" # API + worker stay within Postgres's 40
-  set_env DATABASE_URL "postgres://siliconia:$dbpw@postgres:5432/siliconia?sslmode=disable$pool"
+  set_env DATABASE_URL "postgres://siliconia:$dbpw@postgres:5432/siliconia?sslmode=disable"
   set_env AUTH_SIGNING_KEY "$(b64)"
   set_env OTP_PEPPER "$(b64)"
   set_env ENCRYPTION_MASTER_KEY "$(b64)"
@@ -75,6 +74,7 @@ if [ ! -f "$ENV" ]; then
     set_env PUBLIC_BASE_URL "$FRONTEND_URL"
     set_env ALLOWED_ORIGINS "$FRONTEND_URL,https://$DOMAIN"
     set_env STORAGE_DRIVER disk
+    set_env DATABASE_MAX_CONNS 10 # API + worker stay within Postgres's 40 connections
     set_env HTTP_PORT 80
     set_env HTTPS_PORT 443
     # Visitors reach the API through Netlify's few proxy addresses.
