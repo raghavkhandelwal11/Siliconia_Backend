@@ -4,19 +4,22 @@ package db
 import (
 	"context"
 	"fmt"
-	"strings"
+	"os"
+	"strconv"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// DefaultMaxConns is the pool size when DATABASE_URL does not set one.
+// DefaultMaxConns is the pool size when DATABASE_MAX_CONNS is not set.
 const DefaultMaxConns = 20
 
-// Open connects to PostgreSQL and checks the connection. A pool_max_conns
-// parameter in the URL sets the pool size (the lite server uses 10 so the API
-// and the worker stay within Postgres's 40 connections); otherwise it is 20.
+// Open connects to PostgreSQL and checks the connection. DATABASE_MAX_CONNS
+// sets the pool size (the lite server uses 10 so the API and the worker stay
+// within Postgres's 40 connections); otherwise it is 20. It is a separate
+// setting, not a DATABASE_URL parameter: the migration tool passes unknown URL
+// parameters to the server, which refuses them.
 func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
 	cfg, err := poolConfig(url)
 	if err != nil {
@@ -41,8 +44,13 @@ func poolConfig(url string) (*pgxpool.Config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("db: parse url: %w", err)
 	}
-	if !strings.Contains(url, "pool_max_conns=") {
-		cfg.MaxConns = DefaultMaxConns
+	cfg.MaxConns = DefaultMaxConns
+	if v := os.Getenv("DATABASE_MAX_CONNS"); v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 2 || n > 200 {
+			return nil, fmt.Errorf("db: DATABASE_MAX_CONNS must be a number from 2 to 200, got %q", v)
+		}
+		cfg.MaxConns = int32(n)
 	}
 	return cfg, nil
 }
