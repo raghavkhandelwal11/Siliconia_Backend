@@ -8,7 +8,13 @@
 
 name: siliconics
 
+# Every container keeps at most 3 log files of 10 MB, so logs cannot fill the disk.
+x-logging: &logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "3" }
+
 x-backend: &backend
+  logging: *logging
   build:
     context: ../..
     args:
@@ -22,6 +28,7 @@ x-backend: &backend
 
 services:
   postgres:
+    logging: *logging
     image: postgres:16-alpine
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-siliconia}
@@ -37,6 +44,7 @@ services:
     ports: ["127.0.0.1:5432:5432"]
 
   redis:
+    logging: *logging
     image: redis:7-alpine
     command: ["redis-server", "--appendonly", "yes", "--appendfsync", "everysec", "--maxmemory", "400mb", "--maxmemory-policy", "noeviction"]
     volumes: [redisdata:/data]
@@ -127,6 +135,7 @@ services:
   # S3-compatible object storage for product images (free; Cloudflare R2 can
   # replace it by pointing STORAGE_* at R2). Credentials come from .env.
   seaweedfs:
+    logging: *logging
     image: chrislusf/seaweedfs:4.52
     env_file: .env
     entrypoint: ["/bin/sh", "-c"]
@@ -146,6 +155,7 @@ services:
     deploy: { resources: { limits: { memory: 512m } } }
 
   caddy:
+    logging: *logging
     image: caddy:2-alpine
     environment:
       SITE_ADDRESS: ${SITE_ADDRESS:-:80}

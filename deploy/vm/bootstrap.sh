@@ -57,7 +57,8 @@ if [ ! -f "$ENV" ]; then
   set_env() { if grep -q "^$1=" "$ENV"; then sed -i "s|^$1=.*|$1=$2|" "$ENV"; else echo "$1=$2" >> "$ENV"; fi; }
   set_env APP_MODE prototype
   set_env POSTGRES_PASSWORD "$dbpw"
-  set_env DATABASE_URL "postgres://siliconia:$dbpw@postgres:5432/siliconia?sslmode=disable"
+  pool=""; [ "$PROFILE" = lite ] && pool="&pool_max_conns=10" # API + worker stay within Postgres's 40
+  set_env DATABASE_URL "postgres://siliconia:$dbpw@postgres:5432/siliconia?sslmode=disable$pool"
   set_env AUTH_SIGNING_KEY "$(b64)"
   set_env OTP_PEPPER "$(b64)"
   set_env ENCRYPTION_MASTER_KEY "$(b64)"
@@ -86,11 +87,13 @@ if [ ! -f "$ENV" ]; then
   echo "    wrote $ENV (secrets are only on this server)"
 fi
 
-echo "==> Nightly backup and DuckDNS refresh"
+echo "==> Nightly backup, restore check and DuckDNS refresh"
 install -m 755 "$ROOT/siliconia_backend/deploy/vm/backup.sh" /usr/local/bin/siliconics-backup
 mkdir -p "$ROOT/backups" && chown "$OWNER" "$ROOT/backups"
 # The log lives next to the backups: the backup user cannot write to /var/log.
 echo "15 21 * * * $OWNER /usr/local/bin/siliconics-backup >> $ROOT/backups/backup.log 2>&1" > /etc/cron.d/siliconics-backup
+# 03:15 IST: restore last night's backup into a scratch database and compare (Health page: backup-restore).
+echo "45 21 * * * $OWNER bash $ROOT/siliconia_backend/deploy/vm/restore-check.sh >> $ROOT/backups/backup.log 2>&1" > /etc/cron.d/siliconics-restore-check
 if [ -n "${DUCKDNS_TOKEN:-}" ]; then
   sub="${DOMAIN%%.duckdns.org}"
   echo "*/10 * * * * root curl -fsS 'https://www.duckdns.org/update?domains=$sub&token=$DUCKDNS_TOKEN' >/dev/null" > /etc/cron.d/duckdns
