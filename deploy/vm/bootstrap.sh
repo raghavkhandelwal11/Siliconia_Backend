@@ -29,7 +29,8 @@ if ! command -v docker >/dev/null; then
   curl -fsSL https://get.docker.com | sh
 fi
 usermod -aG docker "$OWNER" || true
-apt-get install -y -qq git make openssl >/dev/null
+apt-get install -y -qq git make openssl cron >/dev/null # cron runs the nightly backup (Ubuntu Minimal lacks it)
+systemctl enable --now cron >/dev/null 2>&1 || true
 
 echo "==> Firewall (Oracle images block everything but SSH by default)"
 for port in 80 443; do
@@ -87,7 +88,9 @@ fi
 
 echo "==> Nightly backup and DuckDNS refresh"
 install -m 755 "$ROOT/siliconia_backend/deploy/vm/backup.sh" /usr/local/bin/siliconics-backup
-echo "15 21 * * * $OWNER /usr/local/bin/siliconics-backup >> /var/log/siliconics-backup.log 2>&1" > /etc/cron.d/siliconics-backup
+mkdir -p "$ROOT/backups" && chown "$OWNER" "$ROOT/backups"
+# The log lives next to the backups: the backup user cannot write to /var/log.
+echo "15 21 * * * $OWNER /usr/local/bin/siliconics-backup >> $ROOT/backups/backup.log 2>&1" > /etc/cron.d/siliconics-backup
 if [ -n "${DUCKDNS_TOKEN:-}" ]; then
   sub="${DOMAIN%%.duckdns.org}"
   echo "*/10 * * * * root curl -fsS 'https://www.duckdns.org/update?domains=$sub&token=$DUCKDNS_TOKEN' >/dev/null" > /etc/cron.d/duckdns
