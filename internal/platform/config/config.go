@@ -71,6 +71,11 @@ type Config struct {
 	StorageRegion      string
 	StorageUseSSL      bool
 
+	// Off-site backups (T8.1, T8.2, T8.4): an S3-compatible bucket away from
+	// the server, e.g. Oracle Object Storage. Empty endpoint = not set up.
+	OffsiteEndpoint, OffsiteRegion, OffsiteBucket, OffsiteAccessKey, OffsiteSecretKey string
+	OffsiteUseSSL                                                                     bool
+
 	FeatureTestInbox bool
 
 	// Rate limits for unauthenticated traffic (per IP, per minute).
@@ -131,6 +136,12 @@ func Load() (Config, error) {
 		StorageBucketMedia:      env("STORAGE_BUCKET_MEDIA", "siliconics-media"),
 		StorageRegion:           env("STORAGE_REGION", "us-east-1"),
 		StorageUseSSL:           envBool("STORAGE_USE_SSL", false),
+		OffsiteEndpoint:         os.Getenv("OFFSITE_S3_ENDPOINT"),
+		OffsiteRegion:           os.Getenv("OFFSITE_S3_REGION"),
+		OffsiteBucket:           os.Getenv("OFFSITE_S3_BUCKET"),
+		OffsiteAccessKey:        os.Getenv("OFFSITE_S3_ACCESS_KEY"),
+		OffsiteSecretKey:        os.Getenv("OFFSITE_S3_SECRET_KEY"),
+		OffsiteUseSSL:           envBool("OFFSITE_S3_USE_SSL", true),
 		FeatureTestInbox:        envBool("FEATURE_TEST_INBOX", true),
 		GuestRateLimitPerMinute: envInt("RATELIMIT_GUEST_PER_MINUTE", 60),
 		AuthSigningKey:          os.Getenv("AUTH_SIGNING_KEY"),

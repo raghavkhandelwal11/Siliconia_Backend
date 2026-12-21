@@ -88,13 +88,9 @@ if [ ! -f "$ENV" ]; then
   echo "    wrote $ENV (secrets are only on this server)"
 fi
 
-echo "==> Nightly backup, restore check and DuckDNS refresh"
-install -m 755 "$ROOT/siliconia_backend/deploy/vm/backup.sh" /usr/local/bin/siliconics-backup
-mkdir -p "$ROOT/backups" && chown "$OWNER" "$ROOT/backups"
+echo "==> Backups (every 15 minutes and nightly), restore check and DuckDNS refresh"
 # The log lives next to the backups: the backup user cannot write to /var/log.
-echo "15 21 * * * $OWNER /usr/local/bin/siliconics-backup >> $ROOT/backups/backup.log 2>&1" > /etc/cron.d/siliconics-backup
-# 03:15 IST: restore last night's backup into a scratch database and compare (Health page: backup-restore).
-echo "45 21 * * * $OWNER bash $ROOT/siliconia_backend/deploy/vm/restore-check.sh >> $ROOT/backups/backup.log 2>&1" > /etc/cron.d/siliconics-restore-check
+bash "$ROOT/siliconia_backend/deploy/vm/cron.sh" "$OWNER"
 if [ -n "${DUCKDNS_TOKEN:-}" ]; then
   sub="${DOMAIN%%.duckdns.org}"
   echo "*/10 * * * * root curl -fsS 'https://www.duckdns.org/update?domains=$sub&token=$DUCKDNS_TOKEN' >/dev/null" > /etc/cron.d/duckdns
