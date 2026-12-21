@@ -87,6 +87,9 @@ SELECT * FROM orders WHERE id = $1;
 -- name: GetOrderForUpdate :one
 SELECT * FROM orders WHERE id = $1 FOR UPDATE;
 
+-- name: GetOrderIDByNumber :one
+SELECT id FROM orders WHERE number = $1;
+
 -- name: GetOrderByNumberForUpdate :one
 SELECT * FROM orders WHERE number = $1 FOR UPDATE;
 

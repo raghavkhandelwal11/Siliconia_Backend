@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"math/big"
 	"net/http"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -533,7 +534,7 @@ func (s *Service) Place(ctx context.Context, b Buyer, key string, in PlaceInput)
 		addrJSON, _ := json.Marshal(addressView(addr))
 		rulesJSON, _ := json.Marshal(rules)
 		order, err := q.CreateOrder(ctx, store.CreateOrderParams{
-			ID: orderID, Number: orderNumber(now), BuyerID: b.ID, Address: addrJSON, Status: status,
+			ID: orderID, Number: orderNumber(), BuyerID: b.ID, Address: addrJSON, Status: status,
 			ItemTotalPaise: bq.quote.ItemTotalPaise, MrpTotalPaise: bq.quote.MrpTotalPaise, ShippingPaise: bq.quote.ShippingPaise,
 			PayablePaise: bq.quote.PayablePaise, PayMethod: method, RulesSnapshot: rulesJSON,
 			ExpiresAt: now.Add(time.Duration(rules.HoldMinutes) * time.Minute), ConfirmedAt: confirmed, IsSynthetic: b.Synthetic,
@@ -653,7 +654,7 @@ func (s *Service) StartPayment(ctx context.Context, buyer, orderID uuid.UUID) (s
 	if o.Status != "PENDING_PAYMENT" || time.Now().After(o.ExpiresAt) {
 		return "", ErrNotPending
 	}
-	ret := strings.TrimRight(s.PublicURL, "/") + "/checkout/result?order=" + o.ID.String()
+	ret := strings.TrimRight(s.PublicURL, "/") + "/checkout/result?order=" + o.Number
 	co, err := s.Payments.Start(ctx, "ORDER", o.Number, &buyer, o.PayablePaise, false, ret)
 	if err != nil {
 		return "", err
@@ -784,16 +785,21 @@ func confirmExtras(ctx context.Context, q *store.Queries, orderID uuid.UUID) err
 
 var ist = time.FixedZone("IST", 19800)
 
-// orderNumber is short and readable: SX-261126-K7Q2M (no 0/O/1/I).
-func orderNumber(t time.Time) string {
+// orderNumber is a short random reference, SX-K7Q2M9XA (no 0/O/1/I): 32^8
+// (about 10^12) values, so numbers cannot be guessed or counted, and unlike
+// the old SX-YYMMDD-XXXXX they carry no date (T8.8).
+func orderNumber() string {
 	const alphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
-	b := make([]byte, 5)
+	b := make([]byte, 8)
 	for i := range b {
 		n, _ := rand.Int(rand.Reader, big.NewInt(int64(len(alphabet))))
 		b[i] = alphabet[n.Int64()]
 	}
-	return "SX-" + t.In(ist).Format("060102") + "-" + string(b)
+	return "SX-" + string(b)
 }
+
+// orderNumberPattern matches new and old order numbers.
+var orderNumberPattern = regexp.MustCompile(`^SX-([2-9A-HJ-NP-Z]{8}|[0-9]{6}-[2-9A-HJ-NP-Z]{5})$`)
 
 func ptr32(n int32) *int32 { return &n }
 

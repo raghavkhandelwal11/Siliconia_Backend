@@ -55,6 +55,26 @@ func pathID(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
 	return id, true
 }
 
+// orderRef reads an order's {id}: its number (SX-K7Q2M9XA, what customer
+// URLs carry since T8.8, so the UUIDv7 creation time stays private) or, for
+// older links, its id. Ownership is checked by the service as before.
+func (h *Handler) orderRef(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
+	ref := chi.URLParam(r, "id")
+	if id, err := uuid.Parse(ref); err == nil {
+		return id, true
+	}
+	if !orderNumberPattern.MatchString(ref) {
+		httpx.WriteError(w, r, httpx.ErrNotFound)
+		return uuid.Nil, false
+	}
+	id, err := h.Svc.Q.GetOrderIDByNumber(r.Context(), ref)
+	if err != nil {
+		httpx.WriteError(w, r, httpx.ErrNotFound)
+		return uuid.Nil, false
+	}
+	return id, true
+}
+
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10))
 	dec.DisallowUnknownFields()
@@ -159,7 +179,7 @@ func (h *Handler) order(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	id, ok := pathID(w, r)
+	id, ok := h.orderRef(w, r)
 	if !ok {
 		return
 	}
@@ -172,7 +192,7 @@ func (h *Handler) pay(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	id, ok := pathID(w, r)
+	id, ok := h.orderRef(w, r)
 	if !ok {
 		return
 	}

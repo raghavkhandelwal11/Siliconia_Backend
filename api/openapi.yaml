@@ -352,7 +352,13 @@ paths:
               schema: { $ref: "#/components/schemas/Account" }
         "401": { $ref: "#/components/responses/Error" }
         "403": { $ref: "#/components/responses/Error" }
-        "409": { $ref: "#/components/responses/Error" }
+        "409":
+          description: >-
+            PHONE_NOT_ADDED. The number could not be added; the reason (it already has an
+            account of this type) is sent to the number by text, not shown here (T8.8).
+          content:
+            application/problem+json:
+              schema: { $ref: "#/components/schemas/Problem" }
         "429": { $ref: "#/components/responses/RateLimited" }
   /me/sessions:
     get:
@@ -1303,7 +1309,7 @@ paths:
       summary: One of the buyer's orders
       tags: [orders]
       parameters:
-        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: id, in: path, required: true, description: "The order number (SX-K7Q2M9XA), or for older links its id", schema: { type: string, example: SX-K7Q2M9XA } }
       responses:
         "200":
           description: The order
@@ -1318,7 +1324,7 @@ paths:
       tags: [orders]
       security: [{ sessionCookie: [], csrfHeader: [] }]
       parameters:
-        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: id, in: path, required: true, description: "The order number (SX-K7Q2M9XA), or for older links its id", schema: { type: string, example: SX-K7Q2M9XA } }
       responses:
         "200":
           description: Where to pay
