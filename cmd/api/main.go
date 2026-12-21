@@ -133,6 +133,7 @@ func main() {
 		Log:            log,
 		AllowedOrigins: cfg.AllowedOrigins,
 		Limiter:        limiter,
+		ProxyKey:       cfg.InternalAPIKey,
 		AuthService:    authSvc,
 		Auth:           authHandler,
 		Catalogue:      &catalogue.Handler{Q: store.New(pool)},

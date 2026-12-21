@@ -3,6 +3,7 @@ package httpx
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/hex"
 	"log/slog"
 	"net"
@@ -123,17 +124,66 @@ func CORS(allowed []string) func(http.Handler) http.Handler {
 	}
 }
 
-// ClientIP returns the caller's IP, trusting X-Forwarded-For only from the
-// local proxy (Caddy on the Docker network).
-func ClientIP(r *http.Request) string {
+// Headers the web app's proxy (proxy.ts on Netlify) adds to every browser
+// request it forwards: the visitor's address, and the shared secret that
+// proves the address came from our proxy and not from the visitor.
+const (
+	HeaderClientIP = "X-Siliconics-Client-IP"
+	HeaderProxyKey = "X-Siliconics-Proxy-Key"
+)
+
+type clientIPKey struct{}
+
+// RealIP works out the visitor's address once per request (assessment L3) and
+// stores it for ClientIP:
+//  1. From our web proxy: HeaderClientIP, but only when HeaderProxyKey matches
+//     proxyKey (INTERNAL_API_KEY, at least 32 characters). Without this every
+//     visitor arriving through Netlify shares Netlify's few addresses.
+//  2. From Caddy on the private network: the right-most X-Forwarded-For entry,
+//     the one Caddy itself wrote. Earlier entries are whatever the client sent.
+//  3. Otherwise the connection's own address.
+func RealIP(proxyKey string) func(http.Handler) http.Handler {
+	key := []byte(proxyKey)
+	if len(key) < 32 {
+		key = nil
+	}
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			ip := realIP(r, key)
+			r.Header.Del(HeaderProxyKey) // never visible to handlers or logs
+			next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), clientIPKey{}, ip)))
+		})
+	}
+}
+
+func realIP(r *http.Request, key []byte) string {
+	if key != nil {
+		if got := r.Header.Get(HeaderProxyKey); got != "" && subtle.ConstantTimeCompare([]byte(got), key) == 1 {
+			if ip := net.ParseIP(strings.TrimSpace(r.Header.Get(HeaderClientIP))); ip != nil {
+				return ip.String()
+			}
+		}
+	}
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		host = r.RemoteAddr
 	}
 	if ip := net.ParseIP(host); ip != nil && (ip.IsLoopback() || ip.IsPrivate()) {
-		if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-			return strings.TrimSpace(strings.Split(xff, ",")[0])
+		if xff := r.Header.Values("X-Forwarded-For"); len(xff) > 0 {
+			parts := strings.Split(xff[len(xff)-1], ",")
+			if last := net.ParseIP(strings.TrimSpace(parts[len(parts)-1])); last != nil {
+				return last.String()
+			}
 		}
 	}
 	return host
+}
+
+// ClientIP returns the caller's IP as worked out by RealIP, or the
+// connection's address when RealIP has not run (tests, other servers).
+func ClientIP(r *http.Request) string {
+	if ip, ok := r.Context().Value(clientIPKey{}).(string); ok {
+		return ip
+	}
+	return realIP(r, nil)
 }
