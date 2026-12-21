@@ -14,7 +14,8 @@ import (
 )
 
 const confirmTOTP = `-- name: ConfirmTOTP :exec
-UPDATE accounts SET totp_confirmed_at = now() WHERE id = $1 AND totp_confirmed_at IS NULL
+UPDATE accounts SET totp_confirmed_at = now(), totp_setup_hash = NULL, totp_setup_expires_at = NULL
+WHERE id = $1 AND totp_confirmed_at IS NULL
 `
 
 func (q *Queries) ConfirmTOTP(ctx context.Context, id uuid.UUID) error {
@@ -45,7 +46,7 @@ func (q *Queries) CountActiveAdmins(ctx context.Context) (int64, error) {
 const createAccount = `-- name: CreateAccount :one
 INSERT INTO accounts (id, role, phone_e164, phone_verified_at, google_sub, email, name, approval)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-RETURNING id, role, phone_e164, phone_verified_at, google_sub, email, name, status, approval, approval_reason, totp_secret_enc, totp_confirmed_at, is_synthetic, created_at, version
+RETURNING id, role, phone_e164, phone_verified_at, google_sub, email, name, status, approval, approval_reason, totp_secret_enc, totp_confirmed_at, is_synthetic, created_at, version, totp_setup_hash, totp_setup_expires_at, totp_last_step
 `
 
 type CreateAccountParams struct {
@@ -87,6 +88,9 @@ func (q *Queries) CreateAccount(ctx context.Context, arg CreateAccountParams) (A
 		&i.IsSynthetic,
 		&i.CreatedAt,
 		&i.Version,
+		&i.TotpSetupHash,
+		&i.TotpSetupExpiresAt,
+		&i.TotpLastStep,
 	)
 	return i, err
 }
@@ -179,7 +183,7 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) (S
 }
 
 const getAccount = `-- name: GetAccount :one
-SELECT id, role, phone_e164, phone_verified_at, google_sub, email, name, status, approval, approval_reason, totp_secret_enc, totp_confirmed_at, is_synthetic, created_at, version FROM accounts WHERE id = $1
+SELECT id, role, phone_e164, phone_verified_at, google_sub, email, name, status, approval, approval_reason, totp_secret_enc, totp_confirmed_at, is_synthetic, created_at, version, totp_setup_hash, totp_setup_expires_at, totp_last_step FROM accounts WHERE id = $1
 `
 
 func (q *Queries) GetAccount(ctx context.Context, id uuid.UUID) (Account, error) {
@@ -201,12 +205,15 @@ func (q *Queries) GetAccount(ctx context.Context, id uuid.UUID) (Account, error)
 		&i.IsSynthetic,
 		&i.CreatedAt,
 		&i.Version,
+		&i.TotpSetupHash,
+		&i.TotpSetupExpiresAt,
+		&i.TotpLastStep,
 	)
 	return i, err
 }
 
 const getAccountByGoogleRole = `-- name: GetAccountByGoogleRole :one
-SELECT id, role, phone_e164, phone_verified_at, google_sub, email, name, status, approval, approval_reason, totp_secret_enc, totp_confirmed_at, is_synthetic, created_at, version FROM accounts WHERE google_sub = $1 AND role = $2 AND status <> 'DELETED'
+SELECT id, role, phone_e164, phone_verified_at, google_sub, email, name, status, approval, approval_reason, totp_secret_enc, totp_confirmed_at, is_synthetic, created_at, version, totp_setup_hash, totp_setup_expires_at, totp_last_step FROM accounts WHERE google_sub = $1 AND role = $2 AND status <> 'DELETED'
 `
 
 type GetAccountByGoogleRoleParams struct {
@@ -233,12 +240,15 @@ func (q *Queries) GetAccountByGoogleRole(ctx context.Context, arg GetAccountByGo
 		&i.IsSynthetic,
 		&i.CreatedAt,
 		&i.Version,
+		&i.TotpSetupHash,
+		&i.TotpSetupExpiresAt,
+		&i.TotpLastStep,
 	)
 	return i, err
 }
 
 const getAccountByPhoneRole = `-- name: GetAccountByPhoneRole :one
-SELECT id, role, phone_e164, phone_verified_at, google_sub, email, name, status, approval, approval_reason, totp_secret_enc, totp_confirmed_at, is_synthetic, created_at, version FROM accounts WHERE phone_e164 = $1 AND role = $2 AND status <> 'DELETED'
+SELECT id, role, phone_e164, phone_verified_at, google_sub, email, name, status, approval, approval_reason, totp_secret_enc, totp_confirmed_at, is_synthetic, created_at, version, totp_setup_hash, totp_setup_expires_at, totp_last_step FROM accounts WHERE phone_e164 = $1 AND role = $2 AND status <> 'DELETED'
 `
 
 type GetAccountByPhoneRoleParams struct {
@@ -265,6 +275,9 @@ func (q *Queries) GetAccountByPhoneRole(ctx context.Context, arg GetAccountByPho
 		&i.IsSynthetic,
 		&i.CreatedAt,
 		&i.Version,
+		&i.TotpSetupHash,
+		&i.TotpSetupExpiresAt,
+		&i.TotpLastStep,
 	)
 	return i, err
 }
@@ -557,7 +570,7 @@ func (q *Queries) RotateSession(ctx context.Context, arg RotateSessionParams) (S
 const setPhoneVerified = `-- name: SetPhoneVerified :one
 UPDATE accounts SET phone_e164 = $2, phone_verified_at = now(), version = version + 1
 WHERE id = $1
-RETURNING id, role, phone_e164, phone_verified_at, google_sub, email, name, status, approval, approval_reason, totp_secret_enc, totp_confirmed_at, is_synthetic, created_at, version
+RETURNING id, role, phone_e164, phone_verified_at, google_sub, email, name, status, approval, approval_reason, totp_secret_enc, totp_confirmed_at, is_synthetic, created_at, version, totp_setup_hash, totp_setup_expires_at, totp_last_step
 `
 
 type SetPhoneVerifiedParams struct {
@@ -584,6 +597,9 @@ func (q *Queries) SetPhoneVerified(ctx context.Context, arg SetPhoneVerifiedPara
 		&i.IsSynthetic,
 		&i.CreatedAt,
 		&i.Version,
+		&i.TotpSetupHash,
+		&i.TotpSetupExpiresAt,
+		&i.TotpLastStep,
 	)
 	return i, err
 }
@@ -626,6 +642,25 @@ func (q *Queries) SetTOTPSecret(ctx context.Context, arg SetTOTPSecretParams) er
 	return err
 }
 
+const setTOTPSetupCode = `-- name: SetTOTPSetupCode :exec
+UPDATE accounts SET totp_setup_hash = $2, totp_setup_expires_at = $3,
+  totp_secret_enc = NULL, totp_confirmed_at = NULL, totp_last_step = NULL, version = version + 1
+WHERE id = $1 AND role = 'ADMIN'
+`
+
+type SetTOTPSetupCodeParams struct {
+	ID                 uuid.UUID  `json:"id"`
+	TotpSetupHash      []byte     `json:"totpSetupHash"`
+	TotpSetupExpiresAt *time.Time `json:"totpSetupExpiresAt"`
+}
+
+// Issued by the admin CLI. Also clears any authenticator, so it doubles as the
+// recovery path for an admin who lost their phone.
+func (q *Queries) SetTOTPSetupCode(ctx context.Context, arg SetTOTPSetupCodeParams) error {
+	_, err := q.db.Exec(ctx, setTOTPSetupCode, arg.ID, arg.TotpSetupHash, arg.TotpSetupExpiresAt)
+	return err
+}
+
 const touchSession = `-- name: TouchSession :exec
 UPDATE sessions SET last_used_at = now() WHERE id = $1
 `
@@ -638,7 +673,7 @@ func (q *Queries) TouchSession(ctx context.Context, id uuid.UUID) error {
 const updateProfile = `-- name: UpdateProfile :one
 UPDATE accounts SET name = $2, email = $3, version = version + 1
 WHERE id = $1 AND status = 'ACTIVE'
-RETURNING id, role, phone_e164, phone_verified_at, google_sub, email, name, status, approval, approval_reason, totp_secret_enc, totp_confirmed_at, is_synthetic, created_at, version
+RETURNING id, role, phone_e164, phone_verified_at, google_sub, email, name, status, approval, approval_reason, totp_secret_enc, totp_confirmed_at, is_synthetic, created_at, version, totp_setup_hash, totp_setup_expires_at, totp_last_step
 `
 
 type UpdateProfileParams struct {
@@ -666,6 +701,28 @@ func (q *Queries) UpdateProfile(ctx context.Context, arg UpdateProfileParams) (A
 		&i.IsSynthetic,
 		&i.CreatedAt,
 		&i.Version,
+		&i.TotpSetupHash,
+		&i.TotpSetupExpiresAt,
+		&i.TotpLastStep,
 	)
 	return i, err
+}
+
+const useTOTPStep = `-- name: UseTOTPStep :execrows
+UPDATE accounts SET totp_last_step = $2
+WHERE id = $1 AND (totp_last_step IS NULL OR totp_last_step < $2)
+`
+
+type UseTOTPStepParams struct {
+	ID           uuid.UUID `json:"id"`
+	TotpLastStep *int64    `json:"totpLastStep"`
+}
+
+// Accepts a TOTP step only if it is newer than the last one used.
+func (q *Queries) UseTOTPStep(ctx context.Context, arg UseTOTPStepParams) (int64, error) {
+	result, err := q.db.Exec(ctx, useTOTPStep, arg.ID, arg.TotpLastStep)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

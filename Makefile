@@ -40,6 +40,11 @@ admin: ## Create an admin (max 3): make admin PHONE=9876543210 NAME="Asha"
 	@test -n "$(PHONE)" -a -n "$(NAME)" || (echo 'usage: make admin PHONE=<10 digits> NAME="<name>"'; exit 2)
 	$(COMPOSE) run --rm --no-deps api /usr/local/bin/admin create --phone "$(PHONE)" --name "$(NAME)"
 
+.PHONY: admin-setup-code
+admin-setup-code: ## New one-time authenticator setup code (also resets a lost authenticator): make admin-setup-code PHONE=9876543210
+	@test -n "$(PHONE)" || (echo 'usage: make admin-setup-code PHONE=<10 digits>'; exit 2)
+	$(COMPOSE) run --rm --no-deps api /usr/local/bin/admin setup-code --phone "$(PHONE)"
+
 .PHONY: demo
 demo: ## Add the demo store (about 24 products with photos); runs once
 	$(COMPOSE) run --rm --no-deps api /usr/local/bin/demo

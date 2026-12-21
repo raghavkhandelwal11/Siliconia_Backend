@@ -27,7 +27,20 @@ UPDATE accounts SET totp_secret_enc = $2, totp_confirmed_at = NULL, version = ve
 WHERE id = $1 AND totp_confirmed_at IS NULL;
 
 -- name: ConfirmTOTP :exec
-UPDATE accounts SET totp_confirmed_at = now() WHERE id = $1 AND totp_confirmed_at IS NULL;
+UPDATE accounts SET totp_confirmed_at = now(), totp_setup_hash = NULL, totp_setup_expires_at = NULL
+WHERE id = $1 AND totp_confirmed_at IS NULL;
+
+-- name: SetTOTPSetupCode :exec
+-- Issued by the admin CLI. Also clears any authenticator, so it doubles as the
+-- recovery path for an admin who lost their phone.
+UPDATE accounts SET totp_setup_hash = $2, totp_setup_expires_at = $3,
+  totp_secret_enc = NULL, totp_confirmed_at = NULL, totp_last_step = NULL, version = version + 1
+WHERE id = $1 AND role = 'ADMIN';
+
+-- name: UseTOTPStep :execrows
+-- Accepts a TOTP step only if it is newer than the last one used.
+UPDATE accounts SET totp_last_step = $2
+WHERE id = $1 AND (totp_last_step IS NULL OR totp_last_step < $2);
 
 -- name: TouchSession :exec
 UPDATE sessions SET last_used_at = now() WHERE id = $1;

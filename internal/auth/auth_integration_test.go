@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -297,7 +298,12 @@ func TestAdminSignUpIsBlocked(t *testing.T) {
 
 func TestAdminTOTPAndRoleSwitch(t *testing.T) {
 	e := setup(t)
-	if _, err := e.svc.CreateAdmin(context.Background(), "9300000001", "Root"); err != nil {
+	acc, err := e.svc.CreateAdmin(context.Background(), "9300000001", "Root")
+	if err != nil {
+		t.Fatal(err)
+	}
+	setupCode, err := e.svc.IssueSetupCode(context.Background(), acc.ID)
+	if err != nil {
 		t.Fatal(err)
 	}
 	b := e.browser()
@@ -310,7 +316,14 @@ func TestAdminTOTPAndRoleSwitch(t *testing.T) {
 	if st, o := b.do("POST", "/admin/role-switch", map[string]string{"role": "SELLER"}, true); st != 403 {
 		t.Fatalf("switch before MFA: %d %v", st, o)
 	}
-	st, setup := b.do("POST", "/auth/totp/setup", nil, true)
+	// L4: holding the phone (SMS code) is not enough to enrol an authenticator.
+	if st, o := b.do("POST", "/auth/totp/setup", nil, true); st != 403 || o["code"] != "TOTP_SETUP_CODE_INVALID" {
+		t.Fatalf("setup without the CLI code: %d %v", st, o)
+	}
+	if st, _ := b.do("POST", "/auth/totp/setup", map[string]string{"setupCode": "AAAAA-AAAAA"}, true); st != 403 {
+		t.Fatalf("setup with a wrong code: %d", st)
+	}
+	st, setup := b.do("POST", "/auth/totp/setup", map[string]string{"setupCode": strings.ToLower(setupCode)}, true)
 	if st != 200 {
 		t.Fatalf("setup: %d %v", st, setup)
 	}
@@ -320,6 +333,18 @@ func TestAdminTOTPAndRoleSwitch(t *testing.T) {
 	code, _ := auth.TOTPCode(setup["secret"].(string), time.Now())
 	if st, o := b.do("POST", "/auth/totp/verify", map[string]string{"code": code}, true); st != 204 {
 		t.Fatalf("verify: %d %v", st, o)
+	}
+	// L4: the same code cannot be used again, even from another browser.
+	e.mr.FastForward(31 * time.Second) // past the SMS resend wait
+	b2 := e.browser()
+	b2.signIn("9300000001", "ADMIN")
+	if st, _ := b2.do("POST", "/auth/totp/verify", map[string]string{"code": code}, true); st != 401 {
+		t.Fatalf("reused code: %d, want 401", st)
+	}
+	// The setup code is used up once the authenticator is confirmed.
+	var left []byte
+	if err := e.svc.Pool.QueryRow(context.Background(), `SELECT totp_setup_hash FROM accounts WHERE id = $1`, acc.ID).Scan(&left); err != nil || left != nil {
+		t.Fatalf("setup code should be cleared: %v %v", left, err)
 	}
 	if st, _ := b.do("POST", "/auth/totp/setup", nil, true); st != 409 {
 		t.Fatalf("second setup should conflict: %d", st)

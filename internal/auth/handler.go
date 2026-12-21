@@ -290,7 +290,13 @@ func (h *Handler) totpStatus(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) totpSetup(w http.ResponseWriter, r *http.Request) {
 	c, _ := ClaimsFrom(r.Context())
-	secret, uri, err := h.Svc.TOTPSetup(r.Context(), c.Subject)
+	var body struct {
+		SetupCode string `json:"setupCode"`
+	}
+	if r.ContentLength != 0 && !decode(w, r, &body) {
+		return
+	}
+	secret, uri, err := h.Svc.TOTPSetup(r.Context(), c.Subject, body.SetupCode)
 	if err != nil {
 		writeErr(w, r, err)
 		return
