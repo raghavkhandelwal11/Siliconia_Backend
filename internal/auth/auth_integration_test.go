@@ -404,3 +404,19 @@ func TestAdminTokenMustMatchASession(t *testing.T) {
 		t.Fatalf("suspended admin: %d, want 401", st)
 	}
 }
+
+// L2: with Redis stopped, OTP sends are still limited to 3 per number.
+func TestOTPLimitHoldsWithRedisDown(t *testing.T) {
+	e := setup(t)
+	e.mr.Close()
+	b := e.browser()
+	codes := []int{}
+	for i := 0; i < 4; i++ {
+		st, _ := b.do("POST", "/auth/otp/send", map[string]string{"phone": "9300000021", "role": "BUYER"}, false)
+		codes = append(codes, st)
+	}
+	// The first goes through; the 30-second resend wait refuses the rest.
+	if codes[0] != 200 || codes[1] != 429 || codes[3] != 429 {
+		t.Fatalf("OTP sends with Redis down: %v, want [200 429 429 429]", codes)
+	}
+}

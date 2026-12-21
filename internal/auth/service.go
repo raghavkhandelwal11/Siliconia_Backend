@@ -114,11 +114,8 @@ func (s *Service) SendOTP(ctx context.Context, rawPhone string, role Role, purpo
 			}
 		}
 	}
-	if s.Redis != nil {
-		ok, err := s.Redis.SetNX(ctx, "otp:cool:"+purpose+":"+phone, 1, OTPResendAfter).Result()
-		if err == nil && !ok {
-			return uuid.Nil, httpx.ErrRateLimited.WithDetail("Wait 30 seconds before asking for another code")
-		}
+	if wait := s.resendWait(ctx, purpose, phone); wait {
+		return uuid.Nil, httpx.ErrRateLimited.WithDetail("Wait 30 seconds before asking for another code")
 	}
 
 	code, err := NewOTP()
@@ -543,3 +540,20 @@ func truncate(s string, n int) string {
 
 // DecodeKey decodes a base64 key from configuration.
 func DecodeKey(b64 string) ([]byte, error) { return base64.StdEncoding.DecodeString(b64) }
+
+// resendWait reports whether a code went to phone in the last OTPResendAfter.
+// A Redis key normally holds the wait; while Redis is unreachable the limiter
+// (which then counts in memory) holds it instead, so it never fails open (T7.2).
+func (s *Service) resendWait(ctx context.Context, purpose, phone string) bool {
+	if s.Redis != nil {
+		ok, err := s.Redis.SetNX(ctx, "otp:cool:"+purpose+":"+phone, 1, OTPResendAfter).Result()
+		if err == nil {
+			return !ok
+		}
+	}
+	if s.Limiter != nil {
+		res, _ := s.Limiter.Allow(ctx, "otp-cool-"+purpose, phone, 1, OTPResendAfter)
+		return !res.Allowed
+	}
+	return false
+}
