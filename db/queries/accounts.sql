@@ -89,3 +89,9 @@ UPDATE otp_challenges SET consumed_at = now() WHERE id = $1;
 -- name: InsertAudit :exec
 INSERT INTO audit_log (id, actor_id, acting_as_role, action, target_type, target_id, before, after, ip)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9);
+
+-- name: GetAdminSessionState :one
+-- Admin tokens are checked against the database on every request (assessment L1).
+SELECT a.role, a.status, s.revoked_at, s.expires_at, s.mfa_at, s.acting_role
+FROM sessions s JOIN accounts a ON a.id = s.account_id
+WHERE s.id = $1 AND s.account_id = $2;

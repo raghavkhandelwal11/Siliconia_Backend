@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
+	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/auth"
@@ -346,5 +347,60 @@ func TestNonAdminCannotSwitchRole(t *testing.T) {
 	b.signIn("9000000005", "BUYER")
 	if st, _ := b.do("POST", "/admin/role-switch", map[string]string{"role": "SELLER"}, true); st != 403 {
 		t.Fatalf("buyer switch: %d", st)
+	}
+}
+
+// forged sends a request with a hand-made access token, as an attacker who
+// knows the signing key would (assessment L1).
+func (e *env) forged(c auth.Claims, method, path string) int {
+	e.t.Helper()
+	tok, _, err := e.svc.Signer.Issue(c)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	req, _ := http.NewRequest(method, e.srv.URL+"/api/v1"+path, bytes.NewReader([]byte(`{"role":"SELLER"}`)))
+	req.Header.Set("Content-Type", "application/json")
+	req.AddCookie(&http.Cookie{Name: auth.CookieAccess, Value: tok})
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	res.Body.Close()
+	return res.StatusCode
+}
+
+// L1: a correctly signed admin token is not enough; it must match an open
+// session of an active admin, including its MFA state.
+func TestAdminTokenMustMatchASession(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	acc, err := e.svc.CreateAdmin(ctx, "9300000011", "Root")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A token for a real admin but an invented session is anonymous.
+	if st := e.forged(auth.Claims{Subject: acc.ID, Role: auth.RoleAdmin, SessionID: uuid.New(), MFA: true}, "GET", "/me"); st != 401 {
+		t.Fatalf("forged session: %d, want 401", st)
+	}
+	// A real session whose token claims MFA it never passed is anonymous too.
+	b := e.browser()
+	b.signIn("9300000011", "ADMIN")
+	var sid uuid.UUID
+	if err := e.svc.Pool.QueryRow(ctx, `SELECT id FROM sessions WHERE account_id = $1`, acc.ID).Scan(&sid); err != nil {
+		t.Fatal(err)
+	}
+	if st := e.forged(auth.Claims{Subject: acc.ID, Role: auth.RoleAdmin, SessionID: sid, MFA: true}, "GET", "/me"); st != 401 {
+		t.Fatalf("claimed MFA without TOTP: %d, want 401", st)
+	}
+	// Without the MFA claim the same session is recognised (and sent to TOTP).
+	if st := e.forged(auth.Claims{Subject: acc.ID, Role: auth.RoleAdmin, SessionID: sid}, "GET", "/me"); st != 403 {
+		t.Fatalf("honest token: %d, want 403 MFA_REQUIRED", st)
+	}
+	// A suspended admin loses access at once, without waiting for the token to expire.
+	if _, err := e.svc.Pool.Exec(ctx, `UPDATE accounts SET status = 'SUSPENDED' WHERE id = $1`, acc.ID); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := b.do("GET", "/me", nil, false); st != 401 {
+		t.Fatalf("suspended admin: %d, want 401", st)
 	}
 }

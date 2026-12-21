@@ -13,7 +13,7 @@ import (
 )
 
 // DefaultMaxConns is the pool size when DATABASE_MAX_CONNS is not set.
-const DefaultMaxConns = 20
+const DefaultMaxConns = 10
 
 // Open connects to PostgreSQL and checks the connection. DATABASE_MAX_CONNS
 // sets the pool size (the lite server uses 10 so the API and the worker stay

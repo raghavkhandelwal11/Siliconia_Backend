@@ -269,6 +269,41 @@ func (q *Queries) GetAccountByPhoneRole(ctx context.Context, arg GetAccountByPho
 	return i, err
 }
 
+const getAdminSessionState = `-- name: GetAdminSessionState :one
+SELECT a.role, a.status, s.revoked_at, s.expires_at, s.mfa_at, s.acting_role
+FROM sessions s JOIN accounts a ON a.id = s.account_id
+WHERE s.id = $1 AND s.account_id = $2
+`
+
+type GetAdminSessionStateParams struct {
+	ID        uuid.UUID `json:"id"`
+	AccountID uuid.UUID `json:"accountId"`
+}
+
+type GetAdminSessionStateRow struct {
+	Role       AccountRole     `json:"role"`
+	Status     string          `json:"status"`
+	RevokedAt  *time.Time      `json:"revokedAt"`
+	ExpiresAt  time.Time       `json:"expiresAt"`
+	MfaAt      *time.Time      `json:"mfaAt"`
+	ActingRole NullAccountRole `json:"actingRole"`
+}
+
+// Admin tokens are checked against the database on every request (assessment L1).
+func (q *Queries) GetAdminSessionState(ctx context.Context, arg GetAdminSessionStateParams) (GetAdminSessionStateRow, error) {
+	row := q.db.QueryRow(ctx, getAdminSessionState, arg.ID, arg.AccountID)
+	var i GetAdminSessionStateRow
+	err := row.Scan(
+		&i.Role,
+		&i.Status,
+		&i.RevokedAt,
+		&i.ExpiresAt,
+		&i.MfaAt,
+		&i.ActingRole,
+	)
+	return i, err
+}
+
 const getOTPChallengeForUpdate = `-- name: GetOTPChallengeForUpdate :one
 SELECT id, phone_e164, role, purpose, account_id, code_hash, attempts, created_at, expires_at, consumed_at FROM otp_challenges WHERE id = $1 FOR UPDATE
 `
