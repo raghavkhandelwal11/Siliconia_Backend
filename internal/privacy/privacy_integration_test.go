@@ -88,3 +88,108 @@ func TestExportHasEverythingButSecrets(t *testing.T) {
 		}
 	}
 }
+
+type denier struct{ ids []uuid.UUID }
+
+func (d *denier) DenySessions(_ context.Context, ids []uuid.UUID) { d.ids = append(d.ids, ids...) }
+
+func (e *env) session(id uuid.UUID, signedIn time.Time) uuid.UUID {
+	sid := uuid.New()
+	e.exec(`INSERT INTO sessions (id, account_id, family_id, refresh_hash, expires_at, created_at) VALUES ($1, $2, $1, $3, $4, $5)`,
+		sid, id, []byte("refresh-"+sid.String()), time.Now().Add(time.Hour), signedIn)
+	return sid
+}
+
+func TestDeleteAccountAnonymisesAndSignsOutEverywhere(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	d := &denier{}
+	e.svc.Sessions = d
+	id, phone := e.seller()
+	old := e.session(id, time.Now().Add(-time.Hour))
+
+	if err := e.svc.Delete(ctx, id, old, "DELETE"); err != privacy.ErrReauth {
+		t.Fatalf("an hour-old sign-in deleted the account: %v", err)
+	}
+	fresh := e.session(id, time.Now())
+	if err := e.svc.Delete(ctx, id, fresh, "yes"); err != privacy.ErrConfirm {
+		t.Fatalf("without DELETE typed: %v", err)
+	}
+
+	// Money still on its way blocks deletion.
+	if b, _ := e.svc.Blockers(ctx, id); len(b) != 0 {
+		t.Fatalf("blockers for a clean account: %v", b)
+	}
+	batch := uuid.New()
+	e.exec(`INSERT INTO payout_batches (id, week_ending, status) VALUES ($1, current_date + (random() * 10000)::int, 'DRAFT')`, batch)
+	e.exec(`INSERT INTO payouts (id, batch_id, seller_id, gross_paise, commission_paise, net_paise, status) VALUES ($1, $2, $3, 100, 10, 90, 'PROCESSING')`, uuid.New(), batch, id)
+	if err := e.svc.Delete(ctx, id, fresh, "DELETE"); err == nil || !strings.Contains(err.Error(), "payouts") {
+		t.Fatalf("a payout in progress did not block: %v", err)
+	}
+	e.exec(`UPDATE payouts SET status = 'PAID' WHERE seller_id = $1`, id)
+
+	if err := e.svc.Delete(ctx, id, fresh, "DELETE"); err != nil {
+		t.Fatal(err)
+	}
+	var status, name string
+	var ph, email *string
+	var bank []byte
+	var pan []byte
+	_ = e.pool.QueryRow(ctx, `SELECT a.status, a.name, a.phone_e164, a.email, s.bank_enc, s.pan_enc FROM accounts a JOIN seller_profiles s ON s.account_id = a.id WHERE a.id = $1`, id).
+		Scan(&status, &name, &ph, &email, &bank, &pan)
+	if status != "DELETED" || name != "Deleted user" || ph != nil || email != nil || bank != nil {
+		t.Fatalf("not anonymised: %s %s %v %v bank=%v", status, name, ph, email, bank != nil)
+	}
+	if pan == nil {
+		t.Fatal("PAN removed, but tax records need it")
+	}
+	var addresses, live int
+	_ = e.pool.QueryRow(ctx, `SELECT count(*) FROM addresses WHERE account_id = $1`, id).Scan(&addresses)
+	_ = e.pool.QueryRow(ctx, `SELECT count(*) FROM sessions WHERE account_id = $1 AND revoked_at IS NULL`, id).Scan(&live)
+	if addresses != 0 || live != 0 {
+		t.Fatalf("addresses %d, live sessions %d", addresses, live)
+	}
+	if len(d.ids) != 3 {
+		t.Fatalf("denied %d sessions, want all 3", len(d.ids))
+	}
+	// The number is free for a new account of the same type.
+	e.exec(`INSERT INTO accounts (id, role, phone_e164, name, approval) VALUES ($1, 'SELLER', $2, 'New', 'DRAFT')`, uuid.New(), phone)
+}
+
+func TestGrievanceIsAcknowledgedAndAnswered(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	id, _ := e.seller()
+	admin := uuid.New()
+	e.exec(`INSERT INTO accounts (id, role, phone_e164, name, approval) VALUES ($1, 'BUYER', $2, 'Admin stand-in', 'APPROVED')`, admin, fmt.Sprintf("+9192%08d", rand.IntN(100000000)))
+
+	if _, err := e.svc.RaiseGrievance(ctx, id, "Hi", "short"); err == nil {
+		t.Fatal("accepted an empty grievance")
+	}
+	g, err := e.svc.RaiseGrievance(ctx, id, "My data was shared", "I got marketing texts I never agreed to.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g.Status != "OPEN" || !strings.HasPrefix(g.Number, "GR-") || g.DueAt.Sub(g.AcknowledgedAt) != privacy.GrievanceDue {
+		t.Fatalf("grievance: %+v", g)
+	}
+	open, _ := e.svc.OpenGrievances(ctx, false)
+	found := false
+	for _, o := range open {
+		found = found || o.ID == g.ID
+	}
+	if !found {
+		t.Fatal("not in the admin queue")
+	}
+	if _, err := e.svc.AnswerGrievance(ctx, admin, g.ID, "RESOLVED", ""); err == nil {
+		t.Fatal("resolved without an answer")
+	}
+	done, err := e.svc.AnswerGrievance(ctx, admin, g.ID, "RESOLVED", "We stopped those texts and removed you from the list.")
+	if err != nil || done.Status != "RESOLVED" || done.ResolvedAt == nil {
+		t.Fatalf("resolve: %+v %v", done, err)
+	}
+	mine, _ := e.svc.MyGrievances(ctx, id)
+	if len(mine) != 1 || mine[0].Resolution == nil {
+		t.Fatalf("owner's list: %+v", mine)
+	}
+}

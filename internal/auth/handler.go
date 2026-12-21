@@ -151,6 +151,9 @@ func (h *Handler) refresh(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"account": view(acc, &tokens.AccessClaims)})
 }
 
+// ClearCookies signs the browser out (used after an account is deleted).
+func (h *Handler) ClearCookies(w http.ResponseWriter) { h.Cookies.clear(w) }
+
 func (h *Handler) logout(w http.ResponseWriter, r *http.Request) {
 	if c, ok := ClaimsFrom(r.Context()); ok {
 		if err := h.Svc.Logout(r.Context(), c); err != nil {

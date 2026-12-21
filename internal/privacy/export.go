@@ -26,6 +26,7 @@ type Service struct {
 	Box      *crypto.Box
 	Limiter  *ratelimit.Limiter
 	Messages messaging.Messenger
+	Sessions SessionDenier
 	Now      func() time.Time
 }
 

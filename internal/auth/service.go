@@ -390,6 +390,10 @@ func (s *Service) RevokeOwnSession(ctx context.Context, accountID, sessionID uui
 	return nil
 }
 
+// DenySessions makes revoked sessions' access tokens stop working at once,
+// not when they expire (used when an account is deleted, T8.7).
+func (s *Service) DenySessions(ctx context.Context, ids []uuid.UUID) { s.denySessions(ctx, ids) }
+
 func (s *Service) denySessions(ctx context.Context, ids []uuid.UUID) {
 	if s.Redis == nil {
 		return

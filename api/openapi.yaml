@@ -388,6 +388,93 @@ paths:
                   maskedIdentifiers: { type: object, additionalProperties: { type: string } }
         "401": { $ref: "#/components/responses/Error" }
         "429": { $ref: "#/components/responses/RateLimited" }
+  /me/deletion:
+    get:
+      operationId: deletionCheck
+      summary: Whether this account can be deleted now, and if not, why (T8.7)
+      tags: [account]
+      responses:
+        "200":
+          description: What stops deletion, if anything
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [blockers, signInAgain, allowed, retainedRecords]
+                properties:
+                  blockers: { type: array, items: { type: string } }
+                  signInAgain: { type: boolean, description: The last sign-in is older than 15 minutes }
+                  allowed: { type: boolean, description: False for admin accounts }
+                  retainedRecords: { type: string }
+        "401": { $ref: "#/components/responses/Error" }
+  /me/delete:
+    post:
+      operationId: deleteAccount
+      summary: Delete this account (DPDP Act, T8.7)
+      description: >-
+        Erases name, email, number, addresses, cart, wishlist, notifications and bank details, and
+        signs out every device. Orders, invoices, payments and the ledger stay without personal
+        details, as tax law requires. Needs a sign-in within the last 15 minutes, and nothing still
+        on its way (orders, returns, payouts, cash-outs).
+      tags: [account]
+      security: [{ sessionCookie: [], csrfHeader: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [confirm]
+              properties:
+                confirm: { type: string, description: Must be DELETE }
+      responses:
+        "204": { description: Deleted and signed out }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+  /me/grievances:
+    get:
+      operationId: myGrievances
+      summary: This account's grievances about how its data is handled
+      tags: [account]
+      responses:
+        "200":
+          description: Newest first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Grievance" } }
+        "401": { $ref: "#/components/responses/Error" }
+    post:
+      operationId: raiseGrievance
+      summary: Raise a grievance; acknowledged at once, answered within 30 days (T8.7)
+      tags: [account]
+      security: [{ sessionCookie: [], csrfHeader: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [subject, body]
+              properties:
+                subject: { type: string, minLength: 3, maxLength: 120 }
+                body: { type: string, minLength: 10, maxLength: 4000 }
+      responses:
+        "201":
+          description: Recorded and acknowledged
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Grievance" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/RateLimited" }
   /me/sessions:
     get:
       operationId: listSessions
@@ -3114,6 +3201,53 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+  /admin/grievances:
+    get:
+      operationId: adminGrievances
+      summary: Grievances to answer, the soonest due first
+      tags: [admin]
+      parameters:
+        - { name: all, in: query, required: false, description: Include resolved ones, schema: { type: boolean } }
+      responses:
+        "200":
+          description: Grievances
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: "#/components/schemas/Grievance" } }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+  /admin/grievances/{id}:
+    post:
+      operationId: answerGrievance
+      summary: Mark a grievance in progress, or resolve it with the answer (texted to the person)
+      tags: [admin]
+      security: [{ sessionCookie: [], csrfHeader: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [status]
+              properties:
+                status: { type: string, enum: [IN_PROGRESS, RESOLVED] }
+                resolution: { type: string, maxLength: 4000 }
+      responses:
+        "200":
+          description: The grievance
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Grievance" }
+        "400": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
   /admin/accounts:
     get:
       operationId: adminAccounts
@@ -4047,6 +4181,23 @@ components:
         checks:
           type: object
           additionalProperties: { type: string, enum: [up, down] }
+    Grievance:
+      type: object
+      required: [id, number, contact, subject, body, status, acknowledgedAt, dueAt, createdAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        number: { type: string, examples: [GR-K7Q2M9XA] }
+        accountId: { type: string, format: uuid }
+        contact: { type: string }
+        subject: { type: string }
+        body: { type: string }
+        status: { type: string, enum: [OPEN, IN_PROGRESS, RESOLVED] }
+        resolution: { type: string }
+        resolvedAt: { type: string, format: date-time }
+        acknowledgedAt: { type: string, format: date-time }
+        dueAt: { type: string, format: date-time }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
     Problem:
       type: object
       description: RFC 9457 problem details with a stable error code (LLD 4.6)
