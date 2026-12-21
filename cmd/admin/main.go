@@ -22,14 +22,29 @@ import (
 
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/auth"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/config"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/crypto"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/db"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/keyrotate"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/store"
 )
 
-const usage = "usage:\n  admin create --phone <10-digit mobile> --name <name>\n  admin setup-code --phone <10-digit mobile>"
+const usage = `usage:
+  admin create --phone <10-digit mobile> --name <name>
+  admin setup-code --phone <10-digit mobile>
+  admin key-fingerprint             fingerprint of ENCRYPTION_MASTER_KEY, to check the escrow copy
+  admin rotate-key [--dry-run]      re-encrypt all values under ENCRYPTION_MASTER_KEY`
 
 func main() {
-	if len(os.Args) < 2 || (os.Args[1] != "create" && os.Args[1] != "setup-code") {
+	if len(os.Args) < 2 {
+		fmt.Fprintln(os.Stderr, usage)
+		os.Exit(2)
+	}
+	switch os.Args[1] {
+	case "create", "setup-code":
+	case "key-fingerprint", "rotate-key":
+		keys(os.Args[1], os.Args[2:])
+		return
+	default:
 		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
 	}
@@ -85,6 +100,50 @@ func main() {
 	}
 	fmt.Printf("one-time setup code: %s (valid %s)\n", code, auth.SetupCodeTTL)
 	fmt.Println("Sign in on the website with this number, then enter the code when adding the authenticator app.")
+}
+
+// keys handles key-fingerprint and rotate-key (T8.3).
+func keys(cmd string, args []string) {
+	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
+	dry := fs.Bool("dry-run", false, "only count values under an old key")
+	_ = fs.Parse(args)
+	cfg, err := config.Load()
+	if err != nil {
+		fail(err)
+	}
+	box, err := crypto.NewBox(cfg.EncryptionMasterKey, cfg.EncryptionPreviousKeys...)
+	if err != nil {
+		fail(err)
+	}
+	fmt.Printf("current key fingerprint: %s\n", box.KeyID())
+	if cmd == "key-fingerprint" {
+		fmt.Println("The escrow copy is right if the same key gives the same fingerprint.")
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	pool, err := db.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		fail(err)
+	}
+	defer pool.Close()
+	counts, err := keyrotate.Run(ctx, pool, box, *dry)
+	left := 0
+	for _, c := range counts {
+		fmt.Printf("  %-30s %4d values, %4d under an old key, %4d re-encrypted\n", c.Column, c.Total, c.Old, c.Rotated)
+		left += c.Old - c.Rotated
+	}
+	if err != nil {
+		fail(err)
+	}
+	switch {
+	case *dry:
+		fmt.Printf("dry run: %d values would be re-encrypted\n", left)
+	case left > 0:
+		fail(fmt.Errorf("%d values changed during the run; run rotate-key again", left))
+	default:
+		fmt.Println("all values are under the current key; ENCRYPTION_PREVIOUS_KEYS can be removed after a backup is taken")
+	}
 }
 
 func fail(err error) {

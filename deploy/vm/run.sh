@@ -3,6 +3,8 @@
 #   run.sh demo                                   # demo store, 12 categories, a launch
 #   run.sh admin create --phone 9876543210 --name "Asha"
 #   run.sh admin setup-code --phone 9876543210   (new authenticator setup code)
+#   run.sh admin key-fingerprint                 (check the escrow copy of the encryption key)
+#   run.sh admin rotate-key [--dry-run]          (after setting a new ENCRYPTION_MASTER_KEY)
 #   run.sh migrate up
 set -euo pipefail
 ROOT=/opt/siliconics

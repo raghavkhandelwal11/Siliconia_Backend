@@ -201,7 +201,7 @@ func buildAuth(ctx context.Context, cfg config.Config, pool *pgxpool.Pool, rdb *
 	if err != nil {
 		return nil, nil, err
 	}
-	box, err := crypto.NewBox(cfg.EncryptionMasterKey)
+	box, err := crypto.NewBox(cfg.EncryptionMasterKey, cfg.EncryptionPreviousKeys...)
 	if err != nil {
 		return nil, nil, err
 	}
