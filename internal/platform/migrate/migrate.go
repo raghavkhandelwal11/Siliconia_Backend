@@ -23,6 +23,24 @@ func Status(ctx context.Context, databaseURL string) error {
 	return run(ctx, databaseURL, func(sqlDB *sql.DB) error { return goose.StatusContext(ctx, sqlDB, "migrations") })
 }
 
+// Version is the latest applied migration (0 for an empty database).
+func Version(ctx context.Context, databaseURL string) (int64, error) {
+	var v int64
+	err := run(ctx, databaseURL, func(sqlDB *sql.DB) error {
+		var err error
+		v, err = goose.GetDBVersionContext(ctx, sqlDB)
+		return err
+	})
+	return v, err
+}
+
+// DownTo undoes migrations newer than version, newest first, with their Down
+// sections (T8.5: a failed deploy returns the schema to what the previous
+// release expects).
+func DownTo(ctx context.Context, databaseURL string, version int64) error {
+	return run(ctx, databaseURL, func(sqlDB *sql.DB) error { return goose.DownToContext(ctx, sqlDB, "migrations", version) })
+}
+
 // DownOne rolls back the latest migration (local use only).
 func DownOne(ctx context.Context, databaseURL string) error {
 	return run(ctx, databaseURL, func(sqlDB *sql.DB) error { return goose.DownContext(ctx, sqlDB, "migrations") })
