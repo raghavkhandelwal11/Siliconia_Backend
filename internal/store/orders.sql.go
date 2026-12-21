@@ -589,6 +589,17 @@ func (q *Queries) GetOrderForUpdate(ctx context.Context, id uuid.UUID) (Order, e
 	return i, err
 }
 
+const getOrderIDByNumber = `-- name: GetOrderIDByNumber :one
+SELECT id FROM orders WHERE number = $1
+`
+
+func (q *Queries) GetOrderIDByNumber(ctx context.Context, number string) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, getOrderIDByNumber, number)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const listAddresses = `-- name: ListAddresses :many
 SELECT id, account_id, name, phone, line1, line2, city, state, pincode, is_default, created_at FROM addresses WHERE account_id = $1 ORDER BY is_default DESC, created_at DESC
 `

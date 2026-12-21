@@ -515,6 +515,23 @@ type ElectronLot struct {
 	CreatedAt   time.Time  `json:"createdAt"`
 }
 
+type Grievance struct {
+	ID             uuid.UUID  `json:"id"`
+	Number         string     `json:"number"`
+	AccountID      *uuid.UUID `json:"accountId"`
+	Contact        string     `json:"contact"`
+	Subject        string     `json:"subject"`
+	Body           string     `json:"body"`
+	Status         string     `json:"status"`
+	Resolution     *string    `json:"resolution"`
+	ResolvedBy     *uuid.UUID `json:"resolvedBy"`
+	ResolvedAt     *time.Time `json:"resolvedAt"`
+	AcknowledgedAt time.Time  `json:"acknowledgedAt"`
+	DueAt          time.Time  `json:"dueAt"`
+	CreatedAt      time.Time  `json:"createdAt"`
+	UpdatedAt      time.Time  `json:"updatedAt"`
+}
+
 type HelpfulVote struct {
 	ReviewID  uuid.UUID `json:"reviewId"`
 	AccountID uuid.UUID `json:"accountId"`

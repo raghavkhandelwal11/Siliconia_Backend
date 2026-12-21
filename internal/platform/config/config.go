@@ -71,6 +71,11 @@ type Config struct {
 	StorageRegion      string
 	StorageUseSSL      bool
 
+	// Off-site backups (T8.1, T8.2, T8.4): an S3-compatible bucket away from
+	// the server, e.g. Oracle Object Storage. Empty endpoint = not set up.
+	OffsiteEndpoint, OffsiteRegion, OffsiteBucket, OffsiteAccessKey, OffsiteSecretKey string
+	OffsiteUseSSL                                                                     bool
+
 	FeatureTestInbox bool
 
 	// Rate limits for unauthenticated traffic (per IP, per minute).
@@ -80,13 +85,16 @@ type Config struct {
 	AuthSigningKey      string // ed25519 seed (32 bytes) for access tokens
 	OTPPepper           string // HMAC key for OTP hashes
 	EncryptionMasterKey string // AES-256 key for envelope encryption (TOTP secrets, KYC data)
-	CookieSecure        bool   // Secure cookies (true behind HTTPS)
-	SyntheticAPIURL     string // base URL the synthetic checks probe
-	InternalAPIKey      string // shared with the web server; its server-side calls skip per-IP limits
-	PublicBaseURL       string // e.g. http://localhost:8080; used for OAuth redirects
-	GoogleClientID      string
-	GoogleClientSecret  string
-	GoogleIssuer        string // overridable for tests
+	// ENCRYPTION_PREVIOUS_KEYS (comma-separated): old master keys, kept only
+	// while `admin rotate-key` moves values to the current one (T8.3).
+	EncryptionPreviousKeys []string
+	CookieSecure           bool   // Secure cookies (true behind HTTPS)
+	SyntheticAPIURL        string // base URL the synthetic checks probe
+	InternalAPIKey         string // shared with the web server; its server-side calls skip per-IP limits
+	PublicBaseURL          string // e.g. http://localhost:8080; used for OAuth redirects
+	GoogleClientID         string
+	GoogleClientSecret     string
+	GoogleIssuer           string // overridable for tests
 }
 
 // Load reads the environment and validates the result.
@@ -128,11 +136,18 @@ func Load() (Config, error) {
 		StorageBucketMedia:      env("STORAGE_BUCKET_MEDIA", "siliconics-media"),
 		StorageRegion:           env("STORAGE_REGION", "us-east-1"),
 		StorageUseSSL:           envBool("STORAGE_USE_SSL", false),
+		OffsiteEndpoint:         os.Getenv("OFFSITE_S3_ENDPOINT"),
+		OffsiteRegion:           os.Getenv("OFFSITE_S3_REGION"),
+		OffsiteBucket:           os.Getenv("OFFSITE_S3_BUCKET"),
+		OffsiteAccessKey:        os.Getenv("OFFSITE_S3_ACCESS_KEY"),
+		OffsiteSecretKey:        os.Getenv("OFFSITE_S3_SECRET_KEY"),
+		OffsiteUseSSL:           envBool("OFFSITE_S3_USE_SSL", true),
 		FeatureTestInbox:        envBool("FEATURE_TEST_INBOX", true),
 		GuestRateLimitPerMinute: envInt("RATELIMIT_GUEST_PER_MINUTE", 60),
 		AuthSigningKey:          os.Getenv("AUTH_SIGNING_KEY"),
 		OTPPepper:               os.Getenv("OTP_PEPPER"),
 		EncryptionMasterKey:     os.Getenv("ENCRYPTION_MASTER_KEY"),
+		EncryptionPreviousKeys:  splitList(os.Getenv("ENCRYPTION_PREVIOUS_KEYS")),
 		CookieSecure:            envBool("COOKIE_SECURE", false),
 		PublicBaseURL:           env("PUBLIC_BASE_URL", "http://localhost:8080"),
 		SyntheticAPIURL:         env("SYNTHETIC_API_URL", "http://localhost:8080"),
@@ -198,6 +213,11 @@ func (c Config) validate() error {
 		}
 		if isDevKey(v) {
 			return fmt.Errorf("config: %s is a public development key; generate a new one with openssl rand -base64 32", name)
+		}
+	}
+	for _, v := range c.EncryptionPreviousKeys {
+		if raw, err := base64.StdEncoding.DecodeString(v); err != nil || len(raw) != 32 {
+			return fmt.Errorf("config: each ENCRYPTION_PREVIOUS_KEYS entry must be 32 bytes in base64")
 		}
 	}
 	if c.InternalAPIKey != "" && len(c.InternalAPIKey) < 32 {

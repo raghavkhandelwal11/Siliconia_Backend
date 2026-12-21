@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Nightly restore check on the VM (cron, 03:15 IST, after the 02:45 backup).
 # Restores the newest backup into a scratch database and compares it with the
-# live data. The result appears on the admin Health page as the
+# live data. When off-site copies are set up it restores the OFF-SITE copy
+# (downloaded and decrypted), which proves that copy is usable, and records an
+# "offsite-backup" check (also failing while off-site copies are not set up). The result appears on the admin Health page as the
 # "backup-restore" check; a failure also opens an incident, which alerts the
 # admins like any failing health check. Run by hand any time:
 #   bash /opt/siliconics/siliconia_backend/deploy/vm/restore-check.sh
@@ -12,23 +14,53 @@ PSQL=(docker exec -i siliconics-postgres-1 psql -U siliconia -v ON_ERROR_STOP=1 
 q() { "${PSQL[@]}" -d "$1" -c "$2" </dev/null; }
 TABLES="accounts orders sub_orders order_items payments refunds products variants ledger_entries electron_lots audit_log"
 
-record() { # $1 = true|false, $2 = milliseconds, $3 = error text ('' when fine)
-  local err="NULL"
-  [ -n "$3" ] && err="'$(printf %s "$3" | sed "s/'/''/g")'"
-  q siliconia "INSERT INTO synthetic_runs (id, check_name, ok, latency_ms, error) VALUES (gen_random_uuid(), 'backup-restore', $1, $2, $err)"
-  if [ "$1" = true ]; then
-    q siliconia "UPDATE incidents SET resolved_at = now() WHERE check_name = 'backup-restore' AND resolved_at IS NULL"
+check() { # $1 = check name, $2 = true|false, $3 = milliseconds, $4 = error text ('' when fine)
+  local name="$1" err="NULL"
+  [ -n "$4" ] && err="'$(printf %s "$4" | sed "s/'/''/g")'"
+  q siliconia "INSERT INTO synthetic_runs (id, check_name, ok, latency_ms, error) VALUES (gen_random_uuid(), '$name', $2, $3, $err)"
+  if [ "$2" = true ]; then
+    q siliconia "UPDATE incidents SET resolved_at = now() WHERE check_name = '$name' AND resolved_at IS NULL"
   else
-    q siliconia "WITH i AS (INSERT INTO incidents (id, check_name, last_error) VALUES (gen_random_uuid(), 'backup-restore', $err) ON CONFLICT DO NOTHING RETURNING id)
-      INSERT INTO outbox (id, topic, key, payload) SELECT gen_random_uuid(), 'health.incident_opened', 'backup-restore',
-        jsonb_build_object('check', 'backup-restore', 'error', $err) FROM i"
+    q siliconia "WITH i AS (INSERT INTO incidents (id, check_name, last_error) VALUES (gen_random_uuid(), '$name', $err) ON CONFLICT DO NOTHING RETURNING id)
+      INSERT INTO outbox (id, topic, key, payload) SELECT gen_random_uuid(), 'health.incident_opened', '$name',
+        jsonb_build_object('check', '$name', 'error', $err) FROM i"
   fi
-  echo "$(date -u +%FT%TZ) restore-check ok=$1 ${2}ms ${3}"
+  echo "$(date -u +%FT%TZ) $name ok=$2 ${3}ms ${4}"
 }
+record() { check backup-restore "$@"; }
+
+# Age in hours of a dump from its name (siliconics-YYYYMMDD-HHMM.sql.gz...).
+age_from_name() {
+  local ts; ts=$(basename "$1" | sed -E 's/^siliconics-([0-9]{8})-([0-9]{2})([0-9]{2}).*/\1 \2:\3/')
+  echo $(( ( $(date +%s) - $(date -u -d "$ts" +%s 2>/dev/null || echo 0) ) / 3600 ))
+}
+offsite() { bash "$ROOT/siliconia_backend/deploy/vm/run.sh" offsite "$@"; }
 
 latest=$(ls -1t "$DIR"/siliconics-*.sql.gz 2>/dev/null | head -1)
 if [ -z "$latest" ]; then record false 0 "No backup file found in $DIR"; exit 1; fi
-age_h=$(( ( $(date +%s) - $(stat -c %Y "$latest") ) / 3600 ))
+
+# Prefer the off-site copy: download and decrypt the newest nightly dump.
+offsite_problem="" offsite_file=""
+key=$(offsite latest daily 2>/dev/null); rc=$?
+if [ "$rc" = 3 ]; then
+  offsite_problem="Off-site backup is not set up (OFFSITE_S3_* in .env): a lost server loses everything"
+elif [ "$rc" != 0 ] || [ -z "$key" ]; then
+  offsite_problem="No off-site copy found"
+else
+  offsite_file="$DIR/restore-check.offsite.sql.gz"
+  if offsite get "$key" > "$offsite_file" 2>/dev/null && gzip -t "$offsite_file" 2>/dev/null; then
+    [ "$(age_from_name "$key")" -le 26 ] || offsite_problem="Newest off-site nightly copy is $(age_from_name "$key") hours old"
+    fkey=$(offsite latest frequent 2>/dev/null) || true
+    if [ -z "$fkey" ] || [ "$(age_from_name "$fkey")" -gt 1 ]; then
+      offsite_problem="${offsite_problem:+$offsite_problem; }No off-site 15-minute copy from the last hour"
+    fi
+    latest="$offsite_file"
+  else
+    offsite_problem="Could not download or decrypt the off-site copy $key"
+    rm -f "$offsite_file"; offsite_file=""
+  fi
+fi
+age_h=$(age_from_name "$latest")
 if [ "$age_h" -gt 26 ]; then record false 0 "Newest backup is ${age_h} hours old: the nightly backup is not running"; exit 1; fi
 
 q siliconia "DROP DATABASE IF EXISTS restore_check" && q siliconia "CREATE DATABASE restore_check" || { record false 0 "Could not create the scratch database"; exit 1; }
@@ -52,6 +84,10 @@ done
 [ "$(q restore_check 'SELECT count(*) FROM accounts')" -gt 0 ] || problems="$problems accounts: empty in backup;"
 q siliconia "DROP DATABASE IF EXISTS restore_check"
 rm -f "$DIR/restore-check.err"
+[ -n "$offsite_file" ] && rm -f "$offsite_file"
+if [ -n "$offsite_problem" ]; then check offsite-backup false 0 "$offsite_problem"
+elif [ -n "$problems" ]; then check offsite-backup false "$ms" "The off-site copy restored but does not match live data"
+else check offsite-backup true "$ms" ""; fi
 
 if [ -n "$problems" ]; then record false "$ms" "Backup does not match live data:$problems"; exit 1; fi
 record true "$ms" ""

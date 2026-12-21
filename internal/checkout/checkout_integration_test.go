@@ -397,6 +397,22 @@ func TestCashOnDeliveryAndOnlineOrders(t *testing.T) {
 	if r, s := e.lot(bank); r != 0 || s != 2 {
 		t.Fatalf("COD stock moves straight to sold: reserved=%d sold=%d", r, s)
 	}
+	// T8.8: customer URLs carry the random number, which opens the order
+	// for its buyer only.
+	num, _ := o["number"].(string)
+	if !regexp.MustCompile(`^SX-[2-9A-HJ-NP-Z]{8}$`).MatchString(num) {
+		t.Fatalf("order number %q", num)
+	}
+	if st, byNum := b.do("GET", "/orders/"+num, nil, false); st != 200 || byNum["id"] != o["id"] {
+		t.Fatalf("order by number: %d %v", st, byNum)
+	}
+	stranger, _ := e.buyer("9876544444")
+	if st, _ := stranger.do("GET", "/orders/"+num, nil, false); st != 404 {
+		t.Fatalf("another buyer opened the order by number: %d", st)
+	}
+	if st, _ := b.do("GET", "/orders/SX-NOTREAL1", nil, false); st != 404 {
+		t.Fatalf("unknown number: %d", st)
+	}
 	if _, c := b.do("GET", "/cart", nil, false); c["itemCount"].(float64) != 0 {
 		t.Fatalf("cart cleared: %v", c)
 	}

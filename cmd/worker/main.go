@@ -148,7 +148,7 @@ func main() {
 		log.Info("membership renewals", "charged", c, "lapsed", l)
 		return err
 	})
-	box, err := crypto.NewBox(cfg.EncryptionMasterKey)
+	box, err := crypto.NewBox(cfg.EncryptionMasterKey, cfg.EncryptionPreviousKeys...)
 	if err != nil {
 		log.Error("crypto", "err", err)
 		os.Exit(1)

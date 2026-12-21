@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/config"
 	"io"
 	"log/slog"
@@ -37,6 +38,7 @@ import (
 type inbox struct {
 	mu   sync.Mutex
 	last map[string]string
+	body map[string]string
 }
 
 var codeRE = regexp.MustCompile(`\b\d{6}\b`)
@@ -44,7 +46,13 @@ var codeRE = regexp.MustCompile(`\b\d{6}\b`)
 func (b *inbox) Send(_ context.Context, m messaging.Message) (string, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.last[m.To] = codeRE.FindString(m.Body)
+	if b.body == nil {
+		b.body = map[string]string{}
+	}
+	b.body[m.To] = m.Body
+	if c := codeRE.FindString(m.Body); c != "" {
+		b.last[m.To] = c
+	}
 	return "test", nil
 }
 
@@ -443,5 +451,32 @@ func TestOTPLimitHoldsWithRedisDown(t *testing.T) {
 	// The first goes through; the 30-second resend wait refuses the rest.
 	if codes[0] != 200 || codes[1] != 429 || codes[3] != 429 {
 		t.Fatalf("OTP sends with Redis down: %v, want [200 429 429 429]", codes)
+	}
+}
+
+// T8.8: adding a number that already has an account of the same type does not
+// say so on screen; the number's owner gets a text instead.
+func TestPhoneInUseIsNotRevealed(t *testing.T) {
+	e := setup(t)
+	owner, other := e.browser(), e.browser()
+	owner.signIn("9300000101", "SELLER")
+	other.signIn("9300000102", "SELLER")
+
+	st, out := other.do("POST", "/me/phone/otp", map[string]string{"phone": "9300000101"}, true)
+	if st != 200 {
+		t.Fatalf("otp: %d %v", st, out)
+	}
+	st, out = other.do("POST", "/me/phone/verify", map[string]string{"challengeId": out["challengeId"].(string), "code": e.inbox.code("+919300000101")}, true)
+	if st != 409 || out["code"] != "PHONE_NOT_ADDED" {
+		t.Fatalf("verify: %d %v", st, out)
+	}
+	if msg := fmt.Sprint(out["title"], out["detail"]); strings.Contains(msg, "already") || strings.Contains(msg, "belongs") {
+		t.Fatalf("message reveals the account: %q", msg)
+	}
+	e.inbox.mu.Lock()
+	sms := e.inbox.body["+919300000101"]
+	e.inbox.mu.Unlock()
+	if !strings.Contains(sms, "already has an account") {
+		t.Fatalf("owner was not told: %q", sms)
 	}
 }

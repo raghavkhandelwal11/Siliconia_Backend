@@ -43,12 +43,15 @@ const (
 
 // Errors specific to sign-in (LLD 4.6 catalogue).
 var (
-	ErrOTPInvalid      = httpx.NewError(http.StatusUnauthorized, "AUTH_OTP_INVALID", "That code is not right")
-	ErrOTPExpired      = httpx.NewError(http.StatusUnauthorized, "AUTH_OTP_EXPIRED", "That code has expired. Request a new one")
-	ErrPhoneInvalid    = httpx.NewError(http.StatusBadRequest, "VALIDATION_FAILED", "Enter a 10-digit Indian mobile number")
-	ErrSuspended       = httpx.NewError(http.StatusForbidden, "ACCOUNT_SUSPENDED", "This account is suspended")
-	ErrAdminSignUp     = httpx.NewError(http.StatusForbidden, "ROLE_NOT_ALLOWED", "Admin accounts are created by an existing admin")
+	ErrOTPInvalid   = httpx.NewError(http.StatusUnauthorized, "AUTH_OTP_INVALID", "That code is not right")
+	ErrOTPExpired   = httpx.NewError(http.StatusUnauthorized, "AUTH_OTP_EXPIRED", "That code has expired. Request a new one")
+	ErrPhoneInvalid = httpx.NewError(http.StatusBadRequest, "VALIDATION_FAILED", "Enter a 10-digit Indian mobile number")
+	ErrSuspended    = httpx.NewError(http.StatusForbidden, "ACCOUNT_SUSPENDED", "This account is suspended")
+	ErrAdminSignUp  = httpx.NewError(http.StatusForbidden, "ROLE_NOT_ALLOWED", "Admin accounts are created by an existing admin")
+	// ErrPhoneInUse is for the admin CLI. Customers get ErrPhoneNotAdded,
+	// which does not say why, plus a text to the number (T8.8).
 	ErrPhoneInUse      = httpx.NewError(http.StatusConflict, "PHONE_IN_USE", "This number already belongs to another account of this type")
+	ErrPhoneNotAdded   = httpx.NewError(http.StatusConflict, "PHONE_NOT_ADDED", "We could not add this number to this account. We have sent a text message to the number explaining what to do")
 	ErrAdminLimit      = httpx.NewError(http.StatusUnprocessableEntity, "ADMIN_LIMIT_REACHED", "There can be at most 3 admin accounts")
 	ErrSessionExpired  = httpx.NewError(http.StatusUnauthorized, "AUTH_REQUIRED", "Your session has ended. Sign in again")
 	ErrMFARequired     = httpx.NewError(http.StatusForbidden, "MFA_REQUIRED", "Enter your authenticator code to continue")
@@ -213,6 +216,7 @@ func (s *Service) VerifySignInOTP(ctx context.Context, challengeID uuid.UUID, co
 
 // VerifyPhone attaches a verified phone to an existing (for example Google) account (FR-AUTH-04).
 func (s *Service) VerifyPhone(ctx context.Context, accountID, challengeID uuid.UUID, code string) (store.Account, error) {
+	var inUse string
 	var acc store.Account
 	var fail error
 	err := db.InTx(ctx, s.Pool, func(tx pgx.Tx) error {
@@ -226,10 +230,22 @@ func (s *Service) VerifyPhone(ctx context.Context, accountID, challengeID uuid.U
 			fail = ErrOTPInvalid
 			return nil
 		}
-		acc, err = q.SetPhoneVerified(ctx, store.SetPhoneVerifiedParams{ID: accountID, PhoneE164: &ch.PhoneE164})
-		if isUniqueViolation(err) {
-			fail = ErrPhoneInUse
+		// Check first: a unique violation would abort the transaction and lose
+		// the attempt counter with it.
+		me, err := q.GetAccount(ctx, accountID)
+		if err != nil {
+			return err
+		}
+		other, err := q.GetAccountByPhoneRole(ctx, store.GetAccountByPhoneRoleParams{PhoneE164: &ch.PhoneE164, Role: me.Role})
+		if err == nil && other.ID != accountID {
+			fail, inUse = ErrPhoneNotAdded, ch.PhoneE164
 			return nil
+		} else if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		acc, err = q.SetPhoneVerified(ctx, store.SetPhoneVerifiedParams{ID: accountID, PhoneE164: &ch.PhoneE164})
+		if isUniqueViolation(err) { // lost a race with another sign-up
+			return ErrPhoneNotAdded
 		}
 		if err != nil {
 			return err
@@ -238,6 +254,16 @@ func (s *Service) VerifyPhone(ctx context.Context, accountID, challengeID uuid.U
 	})
 	if err != nil {
 		return store.Account{}, err
+	}
+	if inUse != "" {
+		// Tell the number's owner, not the screen, that it is registered.
+		if _, err := s.Messages.Send(ctx, messaging.Message{
+			Channel: messaging.SMS, To: inUse, Template: "phone_in_use",
+			Body: "Someone tried to add this number to a Siliconics account, but it already has an account of that type. " +
+				"If it was you, sign in with this number instead. If not, you can ignore this message.",
+		}); err != nil {
+			s.Log.Error("phone-in-use notice failed", "phone", MaskPhone(inUse), "err", err)
+		}
 	}
 	return acc, fail
 }
@@ -363,6 +389,10 @@ func (s *Service) RevokeOwnSession(ctx context.Context, accountID, sessionID uui
 	s.denySessions(ctx, []uuid.UUID{sessionID})
 	return nil
 }
+
+// DenySessions makes revoked sessions' access tokens stop working at once,
+// not when they expire (used when an account is deleted, T8.7).
+func (s *Service) DenySessions(ctx context.Context, ids []uuid.UUID) { s.denySessions(ctx, ids) }
 
 func (s *Service) denySessions(ctx context.Context, ids []uuid.UUID) {
 	if s.Redis == nil {

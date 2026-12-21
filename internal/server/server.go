@@ -23,6 +23,7 @@ import (
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/pdp"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/httpx"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/ratelimit"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/privacy"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/product"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/returns"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/search"
@@ -58,6 +59,7 @@ type Deps struct {
 	M3          *m3http.Handler
 	M4          *m4http.Handler
 	M5          *admin.Handler
+	Privacy     *privacy.Handler
 }
 
 // New returns the root handler.
@@ -157,6 +159,9 @@ func New(d Deps) http.Handler {
 				}
 				if d.M5 != nil {
 					d.M5.Routes(api)
+				}
+				if d.Privacy != nil {
+					d.Privacy.Routes(api)
 				}
 
 			})
