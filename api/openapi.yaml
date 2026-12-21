@@ -360,6 +360,34 @@ paths:
             application/problem+json:
               schema: { $ref: "#/components/schemas/Problem" }
         "429": { $ref: "#/components/responses/RateLimited" }
+  /me/export:
+    get:
+      operationId: exportMyData
+      summary: Download everything stored about this account (DPDP Act, T8.6)
+      description: >-
+        One JSON document with the account, addresses, orders, payments, reviews, notifications,
+        sessions, memberships, ledger, profiles and grievances. PAN and bank details are masked;
+        code and token hashes are left out. At most 5 downloads an hour.
+      tags: [account]
+      responses:
+        "200":
+          description: The data, as a file to save
+          headers:
+            Content-Disposition: { schema: { type: string } }
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [exportedAt, about, data, maskedIdentifiers]
+                properties:
+                  exportedAt: { type: string, format: date-time }
+                  about: { type: string }
+                  data:
+                    type: object
+                    additionalProperties: { type: array, items: { type: object, additionalProperties: true } }
+                  maskedIdentifiers: { type: object, additionalProperties: { type: string } }
+        "401": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/RateLimited" }
   /me/sessions:
     get:
       operationId: listSessions

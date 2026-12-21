@@ -38,6 +38,7 @@ import (
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/ratelimit"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/redisx"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/storage"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/privacy"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/product"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/programmes"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/provider/kyc"
@@ -147,6 +148,7 @@ func main() {
 		Shipping:       &shipping.Handler{Svc: shipments},
 		Returns:        &returns.Handler{Svc: returnSvc},
 		Issues:         &issues.Handler{Svc: &issues.Service{Pool: pool, Q: authSvc.Q, Log: log}},
+		Privacy:        &privacy.Handler{Svc: &privacy.Service{Pool: pool, Box: authSvc.Box, Limiter: authSvc.Limiter, Messages: authSvc.Messages}},
 		Notify:         &notify.Handler{Svc: &notify.Service{Pool: pool, Q: authSvc.Q, Log: log}, Redis: rdb},
 		M3:             &m3http.Handler{Electrons: &electrons.Service{Pool: pool, Q: authSvc.Q}, Membership: members, Launches: launches, Redis: rdb},
 		M4:             &m4http.Handler{Reviews: &reviews.Service{Pool: pool, Q: authSvc.Q}, Programmes: prog, Products: products},
