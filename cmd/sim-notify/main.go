@@ -23,8 +23,11 @@ func main() {
 		os.Exit(1)
 	}
 	srv := &http.Server{
-		Addr:              addr,
-		Handler:           (&notify.Server{Store: notify.NewStore(24*time.Hour, 5000), Password: password}).Handler(),
+		Addr: addr,
+		Handler: (&notify.Server{
+			Store: notify.NewStore(24*time.Hour, 5000), Password: password,
+			Disabled: os.Getenv("FEATURE_TEST_INBOX") == "false", ProxyKey: os.Getenv("INTERNAL_API_KEY"),
+		}).Handler(),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	log.Info("listening", "addr", addr)
