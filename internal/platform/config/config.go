@@ -32,7 +32,8 @@ type Config struct {
 	Mode            Mode
 	Version         string
 	HTTPAddr        string
-	DatabaseURL     string
+	DatabaseURL     string // owner role: migrations and the admin CLI
+	AppDatabaseURL  string // APP_DATABASE_URL: non-owner role for the API and worker (T7.6)
 	RedisURL        string
 	AllowedOrigins  []string
 	ShutdownTimeout time.Duration
@@ -95,6 +96,7 @@ func Load() (Config, error) {
 		Version:                 env("APP_VERSION", "dev"),
 		HTTPAddr:                env("HTTP_ADDR", ":8080"),
 		DatabaseURL:             env("DATABASE_URL", "postgres://siliconia:siliconia@localhost:5432/siliconia?sslmode=disable"),
+		AppDatabaseURL:          os.Getenv("APP_DATABASE_URL"),
 		RedisURL:                env("REDIS_URL", "redis://localhost:6379/0"),
 		AllowedOrigins:          splitList(env("ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:8080")),
 		ShutdownTimeout:         envDuration("SHUTDOWN_TIMEOUT", 15*time.Second),
@@ -220,6 +222,15 @@ func orDefault(v, def string) string {
 		return def
 	}
 	return v
+}
+
+// ServiceDatabaseURL is the connection the API and worker use: the non-owner
+// app role when APP_DATABASE_URL is set, else the owner (older servers).
+func (c Config) ServiceDatabaseURL() string {
+	if c.AppDatabaseURL != "" {
+		return c.AppDatabaseURL
+	}
+	return c.DatabaseURL
 }
 
 // GoogleEnabled reports whether Google sign-in is configured (free OAuth client).

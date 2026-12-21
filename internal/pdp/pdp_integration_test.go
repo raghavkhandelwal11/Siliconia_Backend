@@ -43,7 +43,7 @@ func TestProductPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	if _, err := pool.Exec(ctx, `TRUNCATE accounts, seller_profiles, uploads, products, categories, config CASCADE`); err != nil {
+	if _, err := pool.Exec(ctx, `SET session_replication_role = replica; TRUNCATE accounts, seller_profiles, uploads, products, categories, config CASCADE; RESET session_replication_role`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := catalogue.Seed(ctx, pool); err != nil {
