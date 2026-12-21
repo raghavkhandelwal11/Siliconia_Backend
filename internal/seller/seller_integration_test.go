@@ -83,7 +83,7 @@ func setup(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	if _, err := pool.Exec(ctx, `TRUNCATE accounts, sessions, otp_challenges, audit_log, seller_profiles, kyc_records, outbox CASCADE`); err != nil {
+	if _, err := pool.Exec(ctx, `SET session_replication_role = replica; TRUNCATE accounts, sessions, otp_challenges, audit_log, seller_profiles, kyc_records, outbox CASCADE; RESET session_replication_role`); err != nil {
 		t.Fatal(err)
 	}
 	mr := miniredis.RunT(t)
@@ -158,12 +158,17 @@ func (c *client) must(method, path string, body any, want int) map[string]any {
 
 func (e *env) admin() *client {
 	e.t.Helper()
-	if _, err := e.auth.CreateAdmin(context.Background(), "9300000009", "Root"); err != nil {
+	acc, err := e.auth.CreateAdmin(context.Background(), "9300000009", "Root")
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	setupCode, err := e.auth.IssueSetupCode(context.Background(), acc.ID)
+	if err != nil {
 		e.t.Fatal(err)
 	}
 	a := e.browser()
 	a.signIn("9300000009", "ADMIN")
-	setup := a.must("POST", "/auth/totp/setup", nil, 200)
+	setup := a.must("POST", "/auth/totp/setup", map[string]string{"setupCode": setupCode}, 200)
 	code, _ := auth.TOTPCode(setup["secret"].(string), time.Now())
 	a.must("POST", "/auth/totp/verify", map[string]string{"code": code}, 204)
 	return a

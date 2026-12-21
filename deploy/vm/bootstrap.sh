@@ -58,6 +58,7 @@ if [ ! -f "$ENV" ]; then
   set_env APP_MODE prototype
   set_env POSTGRES_PASSWORD "$dbpw"
   set_env DATABASE_URL "postgres://siliconia:$dbpw@postgres:5432/siliconia?sslmode=disable"
+  set_env APP_DATABASE_URL "postgres://siliconia_app:$(rnd 16)@postgres:5432/siliconia?sslmode=disable"
   set_env AUTH_SIGNING_KEY "$(b64)"
   set_env OTP_PEPPER "$(b64)"
   set_env ENCRYPTION_MASTER_KEY "$(b64)"

@@ -67,16 +67,53 @@ func TestCORSAllowsOnlyConfiguredOrigins(t *testing.T) {
 	}
 }
 
-func TestClientIPTrustsProxyOnly(t *testing.T) {
+// L3 in the assessment: rotating X-Forwarded-For values used to give every
+// request a fresh address, and all Netlify visitors shared Netlify's.
+func TestRealIP(t *testing.T) {
+	const key = "0123456789abcdef0123456789abcdef-proxy"
+	seen := ""
+	h := RealIP(key)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		seen = ClientIP(r)
+		if r.Header.Get(HeaderProxyKey) != "" {
+			t.Fatal("proxy key must not reach handlers")
+		}
+	}))
+	cases := []struct {
+		name, remote, xff, clientIP, proxyKey, want string
+	}{
+		{"from Caddy: right-most entry, the one Caddy wrote", "172.18.0.5:41000", "6.6.6.6, 203.0.113.9", "", "", "203.0.113.9"},
+		{"public caller cannot spoof XFF", "198.51.100.7:5000", "203.0.113.9", "", "", "198.51.100.7"},
+		{"web proxy with the right key: the visitor", "172.18.0.5:41000", "18.191.85.42", "49.36.1.2", key, "49.36.1.2"},
+		{"wrong key: header ignored", "172.18.0.5:41000", "18.191.85.42", "49.36.1.2", "guess-guess-guess-guess-guess-guess", "18.191.85.42"},
+		{"right key, junk address: ignored", "172.18.0.5:41000", "18.191.85.42", "not-an-ip", key, "18.191.85.42"},
+		{"IPv6 visitor", "172.18.0.5:41000", "18.191.85.42", "2401:4900::1", key, "2401:4900::1"},
+	}
+	for _, c := range cases {
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.RemoteAddr = c.remote
+		if c.xff != "" {
+			r.Header.Set("X-Forwarded-For", c.xff)
+		}
+		if c.clientIP != "" {
+			r.Header.Set(HeaderClientIP, c.clientIP)
+		}
+		if c.proxyKey != "" {
+			r.Header.Set(HeaderProxyKey, c.proxyKey)
+		}
+		h.ServeHTTP(httptest.NewRecorder(), r)
+		if seen != c.want {
+			t.Errorf("%s: got %s want %s", c.name, seen, c.want)
+		}
+	}
+	// A short key is never trusted, so a missing INTERNAL_API_KEY cannot be matched.
+	weak := RealIP("short")(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { seen = ClientIP(r) }))
 	r := httptest.NewRequest(http.MethodGet, "/", nil)
 	r.RemoteAddr = "172.18.0.5:41000"
-	r.Header.Set("X-Forwarded-For", "203.0.113.9, 172.18.0.5")
-	if got := ClientIP(r); got != "203.0.113.9" {
-		t.Fatalf("got %s", got)
-	}
-	r.RemoteAddr = "198.51.100.7:5000"
-	if got := ClientIP(r); got != "198.51.100.7" {
-		t.Fatalf("public caller spoofed XFF: got %s", got)
+	r.Header.Set(HeaderClientIP, "49.36.1.2")
+	r.Header.Set(HeaderProxyKey, "short")
+	weak.ServeHTTP(httptest.NewRecorder(), r)
+	if seen != "172.18.0.5" {
+		t.Fatalf("short key trusted: %s", seen)
 	}
 }
 

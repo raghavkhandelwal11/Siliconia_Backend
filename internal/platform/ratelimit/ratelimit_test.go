@@ -112,3 +112,75 @@ func TestInternalKeySkipsPerIPLimit(t *testing.T) {
 		t.Fatal("short keys must be ignored")
 	}
 }
+
+// L2 in the assessment: with Redis stopped, every request used to pass.
+func TestLimitsHoldWhenRedisIsDown(t *testing.T) {
+	mr := miniredis.RunT(t)
+	l := New(redis.NewClient(&redis.Options{Addr: mr.Addr(), MaxRetries: -1, DialTimeout: 100 * time.Millisecond}))
+	now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	l.now = func() time.Time { return now }
+	mr.Close()
+
+	ctx := context.Background()
+	for i := 0; i < 3; i++ {
+		if res, err := l.Allow(ctx, "otp-send-phone", "+919999999999", 3, 15*time.Minute); err != nil || !res.Allowed {
+			t.Fatalf("hit %d: %+v %v", i+1, res, err)
+		}
+	}
+	res, err := l.Allow(ctx, "otp-send-phone", "+919999999999", 3, 15*time.Minute)
+	if err != nil || res.Allowed || res.RetryAfter <= 0 {
+		t.Fatalf("4th hit with Redis down should be blocked: %+v %v", res, err)
+	}
+	if res, _ := l.Allow(ctx, "otp-send-phone", "+918888888888", 3, 15*time.Minute); !res.Allowed {
+		t.Fatal("other subjects keep their own count")
+	}
+	// After two windows the count starts again.
+	now = now.Add(31 * time.Minute)
+	if res, _ := l.Allow(ctx, "otp-send-phone", "+919999999999", 3, 15*time.Minute); !res.Allowed {
+		t.Fatal("count should reset after the window")
+	}
+
+	h := l.PerIP("guest", 2, time.Minute)(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
+	codes := []int{}
+	for i := 0; i < 3; i++ {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest("GET", "/", nil)
+		req.RemoteAddr = "203.0.113.9:1234"
+		h.ServeHTTP(rec, req)
+		codes = append(codes, rec.Code)
+	}
+	if codes[0] != 200 || codes[1] != 200 || codes[2] != 429 {
+		t.Fatalf("PerIP with Redis down: %v, want [200 200 429]", codes)
+	}
+}
+
+// During an outage Redis is retried every 10 s, not on every request, and the
+// limiter returns to Redis once it is back.
+func TestRedisIsRetriedAfterAnOutage(t *testing.T) {
+	mr := miniredis.RunT(t)
+	addr := mr.Addr()
+	l := New(redis.NewClient(&redis.Options{Addr: addr, MaxRetries: -1, DialTimeout: 100 * time.Millisecond}))
+	now := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	l.now = func() time.Time { return now }
+	ctx := context.Background()
+	mr.Close()
+	l.Allow(ctx, "g", "a", 5, time.Minute)
+	if !l.degraded.Load() {
+		t.Fatal("should be counting in memory")
+	}
+	start := time.Now()
+	for i := 0; i < 20; i++ {
+		l.Allow(ctx, "g", "b", 100, time.Minute)
+	}
+	if time.Since(start) > 50*time.Millisecond {
+		t.Fatalf("requests during back-off should not wait for Redis: %s", time.Since(start))
+	}
+	if err := mr.StartAddr(addr); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(11 * time.Second)
+	l.Allow(ctx, "g", "a", 5, time.Minute)
+	if l.degraded.Load() {
+		t.Fatal("should count in Redis again once it is back")
+	}
+}

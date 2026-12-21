@@ -37,7 +37,7 @@ func TestPaymentLoopWithSimPay(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	if _, err := pool.Exec(ctx, `TRUNCATE payments, refunds, webhook_events, outbox CASCADE`); err != nil {
+	if _, err := pool.Exec(ctx, `SET session_replication_role = replica; TRUNCATE payments, refunds, webhook_events, outbox CASCADE; RESET session_replication_role`); err != nil {
 		t.Fatal(err)
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))

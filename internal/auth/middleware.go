@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/httpx"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/store"
 )
 
 // Cookie names (LLD 4.2).
@@ -44,13 +45,40 @@ func Authenticate(s *Service) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if ck, err := r.Cookie(CookieAccess); err == nil && ck.Value != "" {
-				if c, err := s.Signer.Verify(ck.Value); err == nil && !s.IsDenied(r.Context(), c.SessionID) {
+				if c, err := s.Signer.Verify(ck.Value); err == nil && !s.IsDenied(r.Context(), c.SessionID) &&
+					(c.Role != RoleAdmin || s.adminSessionValid(r.Context(), c)) {
 					r = r.WithContext(WithClaims(r.Context(), c))
 				}
 			}
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+// adminSessionValid re-reads an admin token's account and session (assessment
+// L1): the account must still be an active admin, the session open, and the
+// token's MFA and acting role must match what the session records. A signed
+// token alone is not enough for admin power; any doubt (including a database
+// error) leaves the request anonymous.
+func (s *Service) adminSessionValid(ctx context.Context, c Claims) bool {
+	if s.Q == nil {
+		return false
+	}
+	st, err := s.Q.GetAdminSessionState(ctx, store.GetAdminSessionStateParams{ID: c.SessionID, AccountID: c.Subject})
+	if err != nil {
+		return false
+	}
+	if st.Role != store.AccountRoleADMIN || st.Status != "ACTIVE" || st.RevokedAt != nil || !st.ExpiresAt.After(s.now()) {
+		return false
+	}
+	if c.MFA && st.MfaAt == nil {
+		return false
+	}
+	acting := Role("")
+	if st.ActingRole.Valid {
+		acting = Role(st.ActingRole.AccountRole)
+	}
+	return c.Acting == acting
 }
 
 // CSRF requires the double-submit token on state-changing requests that carry

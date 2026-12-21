@@ -97,12 +97,53 @@ func TOTPCode(secret string, t time.Time) (string, error) {
 
 // VerifyTOTP accepts the current code or one step either side (clock drift).
 func VerifyTOTP(secret, code string, now time.Time) bool {
+	_, ok := MatchTOTP(secret, code, now)
+	return ok
+}
+
+// MatchTOTP is VerifyTOTP that also returns the 30-second step the code
+// belongs to, so the caller can refuse a step that was already used (L4).
+func MatchTOTP(secret, code string, now time.Time) (int64, bool) {
 	code = strings.TrimSpace(code)
 	for _, step := range []time.Duration{0, -30 * time.Second, 30 * time.Second} {
-		want, err := TOTPCode(secret, now.Add(step))
+		at := now.Add(step)
+		want, err := TOTPCode(secret, at)
 		if err == nil && hmac.Equal([]byte(want), []byte(code)) {
-			return true
+			return at.Unix() / 30, true
 		}
 	}
-	return false
+	return 0, false
+}
+
+// setupAlphabet avoids look-alike characters (0/O, 1/I/L).
+const setupAlphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+
+// NewSetupCode returns a one-time admin setup code such as "K7M2Q-9XRTA".
+func NewSetupCode() (string, error) {
+	b := make([]byte, 10)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	out := make([]byte, 0, 11)
+	for i, v := range b {
+		if i == 5 {
+			out = append(out, '-')
+		}
+		out = append(out, setupAlphabet[int(v)%len(setupAlphabet)])
+	}
+	return string(out), nil
+}
+
+// HashSetupCode is the keyed hash stored for a setup code; spaces, dashes
+// and letter case do not matter.
+func HashSetupCode(pepper []byte, code string) []byte {
+	norm := strings.Map(func(r rune) rune {
+		if r == '-' || r == ' ' {
+			return -1
+		}
+		return r
+	}, strings.ToUpper(strings.TrimSpace(code)))
+	m := hmac.New(sha256.New, pepper)
+	m.Write([]byte("totp-setup:" + norm))
+	return m.Sum(nil)
 }

@@ -16,6 +16,8 @@ import (
 
 // Mode is the deployment mode. Only "prototype" exists in the free build;
 // "production" is reserved and refuses to start with simulators (LLD 4.7).
+// An unset APP_MODE means prototype: built-in development keys are used only
+// when a developer asks for them with APP_MODE=local or APP_MODE=ci.
 type Mode string
 
 const (
@@ -30,7 +32,8 @@ type Config struct {
 	Mode            Mode
 	Version         string
 	HTTPAddr        string
-	DatabaseURL     string
+	DatabaseURL     string // owner role: migrations and the admin CLI
+	AppDatabaseURL  string // APP_DATABASE_URL: non-owner role for the API and worker (T7.6)
 	RedisURL        string
 	AllowedOrigins  []string
 	ShutdownTimeout time.Duration
@@ -89,10 +92,11 @@ type Config struct {
 // Load reads the environment and validates the result.
 func Load() (Config, error) {
 	c := Config{
-		Mode:                    Mode(env("APP_MODE", string(ModeLocal))),
+		Mode:                    Mode(env("APP_MODE", string(ModePrototype))),
 		Version:                 env("APP_VERSION", "dev"),
 		HTTPAddr:                env("HTTP_ADDR", ":8080"),
 		DatabaseURL:             env("DATABASE_URL", "postgres://siliconia:siliconia@localhost:5432/siliconia?sslmode=disable"),
+		AppDatabaseURL:          os.Getenv("APP_DATABASE_URL"),
 		RedisURL:                env("REDIS_URL", "redis://localhost:6379/0"),
 		AllowedOrigins:          splitList(env("ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:8080")),
 		ShutdownTimeout:         envDuration("SHUTDOWN_TIMEOUT", 15*time.Second),
@@ -181,9 +185,36 @@ func (c Config) validate() error {
 		return fmt.Errorf("config: DATABASE_URL and REDIS_URL are required")
 	}
 	if c.AuthSigningKey == "" || c.OTPPepper == "" || c.EncryptionMasterKey == "" {
-		return fmt.Errorf("config: AUTH_SIGNING_KEY, OTP_PEPPER and ENCRYPTION_MASTER_KEY are required in %s mode", c.Mode)
+		return fmt.Errorf("config: AUTH_SIGNING_KEY, OTP_PEPPER and ENCRYPTION_MASTER_KEY are required in %s mode (set APP_MODE=local for development keys)", c.Mode)
+	}
+	if c.Mode == ModeLocal || c.Mode == ModeCI {
+		return nil
+	}
+	// Outside development the keys must be real secrets: 32 random bytes, and
+	// never the development keys, which anyone can derive from this repository.
+	for name, v := range map[string]string{"AUTH_SIGNING_KEY": c.AuthSigningKey, "OTP_PEPPER": c.OTPPepper, "ENCRYPTION_MASTER_KEY": c.EncryptionMasterKey} {
+		if raw, err := base64.StdEncoding.DecodeString(v); err != nil || len(raw) != 32 {
+			return fmt.Errorf("config: %s must be 32 random bytes in base64 (openssl rand -base64 32)", name)
+		}
+		if isDevKey(v) {
+			return fmt.Errorf("config: %s is a public development key; generate a new one with openssl rand -base64 32", name)
+		}
+	}
+	if c.InternalAPIKey != "" && len(c.InternalAPIKey) < 32 {
+		return fmt.Errorf("config: INTERNAL_API_KEY must be at least 32 characters")
 	}
 	return nil
+}
+
+var devKeyLabels = []string{"auth-signing", "otp-pepper", "encryption-master"}
+
+func isDevKey(v string) bool {
+	for _, l := range devKeyLabels {
+		if v == DevKey(l) {
+			return true
+		}
+	}
+	return false
 }
 
 func orDefault(v, def string) string {
@@ -191,6 +222,15 @@ func orDefault(v, def string) string {
 		return def
 	}
 	return v
+}
+
+// ServiceDatabaseURL is the connection the API and worker use: the non-owner
+// app role when APP_DATABASE_URL is set, else the owner (older servers).
+func (c Config) ServiceDatabaseURL() string {
+	if c.AppDatabaseURL != "" {
+		return c.AppDatabaseURL
+	}
+	return c.DatabaseURL
 }
 
 // GoogleEnabled reports whether Google sign-in is configured (free OAuth client).

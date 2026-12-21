@@ -23,6 +23,15 @@ healthy() {
   return 1
 }
 
+# Servers set up before T7.6 have no app role yet: give the API and worker
+# their own non-owner database login (migrate sets its password).
+if ! grep -q '^APP_DATABASE_URL=.' "$ENVF"; then
+  sed -i '/^APP_DATABASE_URL=/d' "$ENVF"
+  db=$(val DATABASE_URL); db=${db#*@}
+  echo "APP_DATABASE_URL=postgres://siliconia_app:$(openssl rand -hex 16)@$db" >> "$ENVF"
+  echo "==> Added APP_DATABASE_URL (API and worker no longer connect as the table owner)"
+fi
+
 prev_back=$(git -C "$BACK" rev-parse HEAD)
 prev_front=""
 [ "$PROFILE" = full ] && prev_front=$(git -C "$FRONT" rev-parse HEAD)

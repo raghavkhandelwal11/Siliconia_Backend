@@ -13,11 +13,13 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
+	"github.com/google/uuid"
 	"github.com/redis/go-redis/v9"
 
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/auth"
@@ -75,7 +77,7 @@ func setup(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	if _, err := pool.Exec(ctx, `TRUNCATE accounts, sessions, otp_challenges, audit_log CASCADE`); err != nil {
+	if _, err := pool.Exec(ctx, `SET session_replication_role = replica; TRUNCATE accounts, sessions, otp_challenges, audit_log CASCADE; RESET session_replication_role`); err != nil {
 		t.Fatal(err)
 	}
 	mr := miniredis.RunT(t)
@@ -296,7 +298,12 @@ func TestAdminSignUpIsBlocked(t *testing.T) {
 
 func TestAdminTOTPAndRoleSwitch(t *testing.T) {
 	e := setup(t)
-	if _, err := e.svc.CreateAdmin(context.Background(), "9300000001", "Root"); err != nil {
+	acc, err := e.svc.CreateAdmin(context.Background(), "9300000001", "Root")
+	if err != nil {
+		t.Fatal(err)
+	}
+	setupCode, err := e.svc.IssueSetupCode(context.Background(), acc.ID)
+	if err != nil {
 		t.Fatal(err)
 	}
 	b := e.browser()
@@ -309,7 +316,14 @@ func TestAdminTOTPAndRoleSwitch(t *testing.T) {
 	if st, o := b.do("POST", "/admin/role-switch", map[string]string{"role": "SELLER"}, true); st != 403 {
 		t.Fatalf("switch before MFA: %d %v", st, o)
 	}
-	st, setup := b.do("POST", "/auth/totp/setup", nil, true)
+	// L4: holding the phone (SMS code) is not enough to enrol an authenticator.
+	if st, o := b.do("POST", "/auth/totp/setup", nil, true); st != 403 || o["code"] != "TOTP_SETUP_CODE_INVALID" {
+		t.Fatalf("setup without the CLI code: %d %v", st, o)
+	}
+	if st, _ := b.do("POST", "/auth/totp/setup", map[string]string{"setupCode": "AAAAA-AAAAA"}, true); st != 403 {
+		t.Fatalf("setup with a wrong code: %d", st)
+	}
+	st, setup := b.do("POST", "/auth/totp/setup", map[string]string{"setupCode": strings.ToLower(setupCode)}, true)
 	if st != 200 {
 		t.Fatalf("setup: %d %v", st, setup)
 	}
@@ -319,6 +333,18 @@ func TestAdminTOTPAndRoleSwitch(t *testing.T) {
 	code, _ := auth.TOTPCode(setup["secret"].(string), time.Now())
 	if st, o := b.do("POST", "/auth/totp/verify", map[string]string{"code": code}, true); st != 204 {
 		t.Fatalf("verify: %d %v", st, o)
+	}
+	// L4: the same code cannot be used again, even from another browser.
+	e.mr.FastForward(31 * time.Second) // past the SMS resend wait
+	b2 := e.browser()
+	b2.signIn("9300000001", "ADMIN")
+	if st, _ := b2.do("POST", "/auth/totp/verify", map[string]string{"code": code}, true); st != 401 {
+		t.Fatalf("reused code: %d, want 401", st)
+	}
+	// The setup code is used up once the authenticator is confirmed.
+	var left []byte
+	if err := e.svc.Pool.QueryRow(context.Background(), `SELECT totp_setup_hash FROM accounts WHERE id = $1`, acc.ID).Scan(&left); err != nil || left != nil {
+		t.Fatalf("setup code should be cleared: %v %v", left, err)
 	}
 	if st, _ := b.do("POST", "/auth/totp/setup", nil, true); st != 409 {
 		t.Fatalf("second setup should conflict: %d", st)
@@ -346,5 +372,76 @@ func TestNonAdminCannotSwitchRole(t *testing.T) {
 	b.signIn("9000000005", "BUYER")
 	if st, _ := b.do("POST", "/admin/role-switch", map[string]string{"role": "SELLER"}, true); st != 403 {
 		t.Fatalf("buyer switch: %d", st)
+	}
+}
+
+// forged sends a request with a hand-made access token, as an attacker who
+// knows the signing key would (assessment L1).
+func (e *env) forged(c auth.Claims, method, path string) int {
+	e.t.Helper()
+	tok, _, err := e.svc.Signer.Issue(c)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	req, _ := http.NewRequest(method, e.srv.URL+"/api/v1"+path, bytes.NewReader([]byte(`{"role":"SELLER"}`)))
+	req.Header.Set("Content-Type", "application/json")
+	req.AddCookie(&http.Cookie{Name: auth.CookieAccess, Value: tok})
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	res.Body.Close()
+	return res.StatusCode
+}
+
+// L1: a correctly signed admin token is not enough; it must match an open
+// session of an active admin, including its MFA state.
+func TestAdminTokenMustMatchASession(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	acc, err := e.svc.CreateAdmin(ctx, "9300000011", "Root")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A token for a real admin but an invented session is anonymous.
+	if st := e.forged(auth.Claims{Subject: acc.ID, Role: auth.RoleAdmin, SessionID: uuid.New(), MFA: true}, "GET", "/me"); st != 401 {
+		t.Fatalf("forged session: %d, want 401", st)
+	}
+	// A real session whose token claims MFA it never passed is anonymous too.
+	b := e.browser()
+	b.signIn("9300000011", "ADMIN")
+	var sid uuid.UUID
+	if err := e.svc.Pool.QueryRow(ctx, `SELECT id FROM sessions WHERE account_id = $1`, acc.ID).Scan(&sid); err != nil {
+		t.Fatal(err)
+	}
+	if st := e.forged(auth.Claims{Subject: acc.ID, Role: auth.RoleAdmin, SessionID: sid, MFA: true}, "GET", "/me"); st != 401 {
+		t.Fatalf("claimed MFA without TOTP: %d, want 401", st)
+	}
+	// Without the MFA claim the same session is recognised (and sent to TOTP).
+	if st := e.forged(auth.Claims{Subject: acc.ID, Role: auth.RoleAdmin, SessionID: sid}, "GET", "/me"); st != 403 {
+		t.Fatalf("honest token: %d, want 403 MFA_REQUIRED", st)
+	}
+	// A suspended admin loses access at once, without waiting for the token to expire.
+	if _, err := e.svc.Pool.Exec(ctx, `UPDATE accounts SET status = 'SUSPENDED' WHERE id = $1`, acc.ID); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := b.do("GET", "/me", nil, false); st != 401 {
+		t.Fatalf("suspended admin: %d, want 401", st)
+	}
+}
+
+// L2: with Redis stopped, OTP sends are still limited to 3 per number.
+func TestOTPLimitHoldsWithRedisDown(t *testing.T) {
+	e := setup(t)
+	e.mr.Close()
+	b := e.browser()
+	codes := []int{}
+	for i := 0; i < 4; i++ {
+		st, _ := b.do("POST", "/auth/otp/send", map[string]string{"phone": "9300000021", "role": "BUYER"}, false)
+		codes = append(codes, st)
+	}
+	// The first goes through; the 30-second resend wait refuses the rest.
+	if codes[0] != 200 || codes[1] != 429 || codes[3] != 429 {
+		t.Fatalf("OTP sends with Redis down: %v, want [200 429 429 429]", codes)
 	}
 }

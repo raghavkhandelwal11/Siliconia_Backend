@@ -25,6 +25,11 @@ func main() {
 	switch cmd {
 	case "up":
 		err = migrate.Up(ctx, cfg.DatabaseURL)
+		if err == nil && cfg.AppDatabaseURL != "" {
+			err = migrate.SyncAppRole(ctx, cfg.DatabaseURL, cfg.AppDatabaseURL)
+		} else if err == nil && cfg.Mode == config.ModePrototype {
+			log.Warn("APP_DATABASE_URL is not set: the API and worker connect as the table owner")
+		}
 	case "status":
 		err = migrate.Status(ctx, cfg.DatabaseURL)
 	case "down":

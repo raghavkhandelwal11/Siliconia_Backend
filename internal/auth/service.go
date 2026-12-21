@@ -55,6 +55,7 @@ var (
 	ErrTOTPInvalid     = httpx.NewError(http.StatusUnauthorized, "AUTH_TOTP_INVALID", "That authenticator code is not right")
 	ErrTOTPEnrolled    = httpx.NewError(http.StatusConflict, "TOTP_ALREADY_SET_UP", "The authenticator is already set up")
 	ErrTOTPNotEnrolled = httpx.NewError(http.StatusConflict, "TOTP_NOT_SET_UP", "Set up the authenticator first")
+	ErrTOTPSetupCode   = httpx.NewError(http.StatusForbidden, "TOTP_SETUP_CODE_INVALID", "That setup code is wrong or has expired. Ask the server operator for a new one (admin setup-code).")
 )
 
 // Meta describes the client making a request.
@@ -114,11 +115,8 @@ func (s *Service) SendOTP(ctx context.Context, rawPhone string, role Role, purpo
 			}
 		}
 	}
-	if s.Redis != nil {
-		ok, err := s.Redis.SetNX(ctx, "otp:cool:"+purpose+":"+phone, 1, OTPResendAfter).Result()
-		if err == nil && !ok {
-			return uuid.Nil, httpx.ErrRateLimited.WithDetail("Wait 30 seconds before asking for another code")
-		}
+	if wait := s.resendWait(ctx, purpose, phone); wait {
+		return uuid.Nil, httpx.ErrRateLimited.WithDetail("Wait 30 seconds before asking for another code")
 	}
 
 	code, err := NewOTP()
@@ -395,14 +393,28 @@ func (s *Service) TOTPStatus(ctx context.Context, accountID uuid.UUID) (bool, er
 	return acc.TotpConfirmedAt != nil, nil
 }
 
-// TOTPSetup stores a new encrypted secret and returns the otpauth URI.
-func (s *Service) TOTPSetup(ctx context.Context, accountID uuid.UUID) (secret, uri string, err error) {
+// SetupCodeTTL is how long an admin setup code from the CLI stays valid.
+const SetupCodeTTL = 48 * time.Hour
+
+// TOTPSetup stores a new encrypted secret and returns the otpauth URI. The
+// first enrolment needs the one-time setup code from the admin CLI (L4): the
+// SMS code alone proves only that someone holds the phone.
+func (s *Service) TOTPSetup(ctx context.Context, accountID uuid.UUID, setupCode string) (secret, uri string, err error) {
 	acc, err := s.Q.GetAccount(ctx, accountID)
 	if err != nil {
 		return "", "", err
 	}
 	if acc.TotpConfirmedAt != nil {
 		return "", "", ErrTOTPEnrolled
+	}
+	if s.Limiter != nil {
+		if res, err := s.Limiter.Allow(ctx, "totp-setup", acc.ID.String(), 5, 15*time.Minute); err == nil && !res.Allowed {
+			return "", "", httpx.ErrRateLimited
+		}
+	}
+	if len(acc.TotpSetupHash) == 0 || acc.TotpSetupExpiresAt == nil || !acc.TotpSetupExpiresAt.After(s.now()) ||
+		!hmac.Equal(acc.TotpSetupHash, HashSetupCode(s.Pepper, setupCode)) {
+		return "", "", ErrTOTPSetupCode
 	}
 	secret, err = NewTOTPSecret()
 	if err != nil {
@@ -420,6 +432,20 @@ func (s *Service) TOTPSetup(ctx context.Context, accountID uuid.UUID) (secret, u
 		label = MaskPhone(*acc.PhoneE164)
 	}
 	return secret, TOTPURI(secret, label), nil
+}
+
+// IssueSetupCode (admin CLI) gives an admin a new one-time setup code and
+// removes their current authenticator, so it also recovers a lost phone.
+func (s *Service) IssueSetupCode(ctx context.Context, accountID uuid.UUID) (string, error) {
+	code, err := NewSetupCode()
+	if err != nil {
+		return "", err
+	}
+	exp := s.now().Add(SetupCodeTTL)
+	if err := s.Q.SetTOTPSetupCode(ctx, store.SetTOTPSetupCodeParams{ID: accountID, TotpSetupHash: HashSetupCode(s.Pepper, code), TotpSetupExpiresAt: &exp}); err != nil {
+		return "", err
+	}
+	return code, nil
 }
 
 // TOTPVerify checks a code, confirms enrollment if needed, marks the session
@@ -441,7 +467,14 @@ func (s *Service) TOTPVerify(ctx context.Context, c Claims, code string) (Tokens
 	if err != nil {
 		return Tokens{}, err
 	}
-	if !VerifyTOTP(string(secret), code, s.now()) {
+	step, ok := MatchTOTP(string(secret), code, s.now())
+	if !ok {
+		return Tokens{}, ErrTOTPInvalid
+	}
+	// Each code works once: a step at or before the last one used is refused.
+	if n, err := s.Q.UseTOTPStep(ctx, store.UseTOTPStepParams{ID: acc.ID, TotpLastStep: &step}); err != nil {
+		return Tokens{}, err
+	} else if n == 0 {
 		return Tokens{}, ErrTOTPInvalid
 	}
 	if acc.TotpConfirmedAt == nil {
@@ -543,3 +576,20 @@ func truncate(s string, n int) string {
 
 // DecodeKey decodes a base64 key from configuration.
 func DecodeKey(b64 string) ([]byte, error) { return base64.StdEncoding.DecodeString(b64) }
+
+// resendWait reports whether a code went to phone in the last OTPResendAfter.
+// A Redis key normally holds the wait; while Redis is unreachable the limiter
+// (which then counts in memory) holds it instead, so it never fails open (T7.2).
+func (s *Service) resendWait(ctx context.Context, purpose, phone string) bool {
+	if s.Redis != nil {
+		ok, err := s.Redis.SetNX(ctx, "otp:cool:"+purpose+":"+phone, 1, OTPResendAfter).Result()
+		if err == nil {
+			return !ok
+		}
+	}
+	if s.Limiter != nil {
+		res, _ := s.Limiter.Allow(ctx, "otp-cool-"+purpose, phone, 1, OTPResendAfter)
+		return !res.Allowed
+	}
+	return false
+}

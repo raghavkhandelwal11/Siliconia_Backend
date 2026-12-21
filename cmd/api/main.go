@@ -65,7 +65,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	pool, err := db.Open(ctx, cfg.DatabaseURL)
+	pool, err := db.Open(ctx, cfg.ServiceDatabaseURL())
 	if err != nil {
 		log.Error("postgres", "err", err)
 		os.Exit(1)
@@ -133,6 +133,7 @@ func main() {
 		Log:            log,
 		AllowedOrigins: cfg.AllowedOrigins,
 		Limiter:        limiter,
+		ProxyKey:       cfg.InternalAPIKey,
 		AuthService:    authSvc,
 		Auth:           authHandler,
 		Catalogue:      &catalogue.Handler{Q: store.New(pool)},

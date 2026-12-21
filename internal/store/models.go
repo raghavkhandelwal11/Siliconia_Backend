@@ -336,21 +336,24 @@ func (ns NullSubStatus) Value() (driver.Value, error) {
 }
 
 type Account struct {
-	ID              uuid.UUID      `json:"id"`
-	Role            AccountRole    `json:"role"`
-	PhoneE164       *string        `json:"phoneE164"`
-	PhoneVerifiedAt *time.Time     `json:"phoneVerifiedAt"`
-	GoogleSub       *string        `json:"googleSub"`
-	Email           *string        `json:"email"`
-	Name            string         `json:"name"`
-	Status          string         `json:"status"`
-	Approval        ApprovalStatus `json:"approval"`
-	ApprovalReason  *string        `json:"approvalReason"`
-	TotpSecretEnc   []byte         `json:"totpSecretEnc"`
-	TotpConfirmedAt *time.Time     `json:"totpConfirmedAt"`
-	IsSynthetic     bool           `json:"isSynthetic"`
-	CreatedAt       time.Time      `json:"createdAt"`
-	Version         int32          `json:"version"`
+	ID                 uuid.UUID      `json:"id"`
+	Role               AccountRole    `json:"role"`
+	PhoneE164          *string        `json:"phoneE164"`
+	PhoneVerifiedAt    *time.Time     `json:"phoneVerifiedAt"`
+	GoogleSub          *string        `json:"googleSub"`
+	Email              *string        `json:"email"`
+	Name               string         `json:"name"`
+	Status             string         `json:"status"`
+	Approval           ApprovalStatus `json:"approval"`
+	ApprovalReason     *string        `json:"approvalReason"`
+	TotpSecretEnc      []byte         `json:"totpSecretEnc"`
+	TotpConfirmedAt    *time.Time     `json:"totpConfirmedAt"`
+	IsSynthetic        bool           `json:"isSynthetic"`
+	CreatedAt          time.Time      `json:"createdAt"`
+	Version            int32          `json:"version"`
+	TotpSetupHash      []byte         `json:"totpSetupHash"`
+	TotpSetupExpiresAt *time.Time     `json:"totpSetupExpiresAt"`
+	TotpLastStep       *int64         `json:"totpLastStep"`
 }
 
 type Address struct {

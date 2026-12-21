@@ -36,6 +36,7 @@ type Deps struct {
 	Log            *slog.Logger
 	AllowedOrigins []string
 	Limiter        *ratelimit.Limiter
+	ProxyKey       string // INTERNAL_API_KEY: trusts the web proxy's visitor-address header
 	GuestPerMinute int
 	Health         *health.Handler
 	// Auth is optional so probe-only tests can build a router without it.
@@ -62,7 +63,7 @@ type Deps struct {
 // New returns the root handler.
 func New(d Deps) http.Handler {
 	r := chi.NewRouter()
-	r.Use(httpx.RequestID, httpx.Recover(d.Log), httpx.Logger(d.Log), httpx.SecurityHeaders, httpx.CORS(d.AllowedOrigins))
+	r.Use(httpx.RequestID, httpx.RealIP(d.ProxyKey), httpx.Recover(d.Log), httpx.Logger(d.Log), httpx.SecurityHeaders, httpx.CORS(d.AllowedOrigins))
 
 	// Probes are outside the rate limiter so health checks never get 429.
 	r.Get("/healthz", d.Health.Healthz)

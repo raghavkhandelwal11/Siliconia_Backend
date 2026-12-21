@@ -117,7 +117,7 @@ func setup(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	if _, err := pool.Exec(ctx, `TRUNCATE accounts, sessions, otp_challenges, seller_profiles, uploads, products, categories, carts, wishlist_items, payments, refunds, webhook_events, outbox, idempotency_keys, shipments, issues, notifications, notification_prefs, launches, reviews, creator_profiles, demo_requests, creator_reviews, reward_pools, cashout_requests, promoter_profiles, promoter_investments, promotions, promoter_reward_rules, products_of_week, product_feedback, memberships, membership_purchases, electron_lots, ledger_entries, synthetic_runs, incidents, recon_issues, config, config_history CASCADE`); err != nil {
+	if _, err := pool.Exec(ctx, `SET session_replication_role = replica; TRUNCATE accounts, sessions, otp_challenges, seller_profiles, uploads, products, categories, carts, wishlist_items, payments, refunds, webhook_events, outbox, idempotency_keys, shipments, issues, notifications, notification_prefs, launches, reviews, creator_profiles, demo_requests, creator_reviews, reward_pools, cashout_requests, promoter_profiles, promoter_investments, promotions, promoter_reward_rules, products_of_week, product_feedback, memberships, membership_purchases, electron_lots, ledger_entries, synthetic_runs, incidents, recon_issues, config, config_history CASCADE; RESET session_replication_role`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := catalogue.Seed(ctx, pool); err != nil {

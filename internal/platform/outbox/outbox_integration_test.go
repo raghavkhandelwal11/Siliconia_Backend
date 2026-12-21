@@ -31,7 +31,7 @@ func TestOutboxRelayPublishesOnceAcrossWorkers(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	if _, err := pool.Exec(ctx, `TRUNCATE outbox`); err != nil {
+	if _, err := pool.Exec(ctx, `SET session_replication_role = replica; TRUNCATE outbox; RESET session_replication_role`); err != nil {
 		t.Fatal(err)
 	}
 
@@ -101,7 +101,7 @@ func TestInTxRollsBackOnError(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	if _, err := pool.Exec(ctx, `TRUNCATE outbox`); err != nil {
+	if _, err := pool.Exec(ctx, `SET session_replication_role = replica; TRUNCATE outbox; RESET session_replication_role`); err != nil {
 		t.Fatal(err)
 	}
 	_ = db.InTx(ctx, pool, func(tx pgx.Tx) error {

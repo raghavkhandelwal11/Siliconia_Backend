@@ -245,7 +245,7 @@ func (q *Queries) ListSellerApplications(ctx context.Context, states []string) (
 const setApproval = `-- name: SetApproval :one
 UPDATE accounts SET approval = $2, approval_reason = $3, version = version + 1
 WHERE id = $1 AND approval::text = ANY($4::text[])
-RETURNING id, role, phone_e164, phone_verified_at, google_sub, email, name, status, approval, approval_reason, totp_secret_enc, totp_confirmed_at, is_synthetic, created_at, version
+RETURNING id, role, phone_e164, phone_verified_at, google_sub, email, name, status, approval, approval_reason, totp_secret_enc, totp_confirmed_at, is_synthetic, created_at, version, totp_setup_hash, totp_setup_expires_at, totp_last_step
 `
 
 type SetApprovalParams struct {
@@ -280,6 +280,9 @@ func (q *Queries) SetApproval(ctx context.Context, arg SetApprovalParams) (Accou
 		&i.IsSynthetic,
 		&i.CreatedAt,
 		&i.Version,
+		&i.TotpSetupHash,
+		&i.TotpSetupExpiresAt,
+		&i.TotpLastStep,
 	)
 	return i, err
 }
