@@ -4138,7 +4138,7 @@ components:
       required: [id, number, status, payMethod, placedAt, expiresAt, address, itemTotalPaise, mrpTotalPaise, shippingPaise, payablePaise, subOrders]
       properties:
         id: { type: string, format: uuid }
-        number: { type: string, examples: [SX-261125-K7Q2M] }
+        number: { type: string, examples: [SX-K7Q2M9XA] }
         status: { type: string, enum: [PENDING_PAYMENT, CONFIRMED, EXPIRED, CLOSED] }
         payMethod: { type: string, enum: [ONLINE, COD, ELECTRONS_ONLY] }
         placedAt: { type: string, format: date-time }
