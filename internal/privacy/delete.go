@@ -47,7 +47,7 @@ var blockers = []struct{ sql, reason string }{
 
 // Blockers lists what stops the account from being deleted now.
 func (s *Service) Blockers(ctx context.Context, accountID uuid.UUID) ([]string, error) {
-	var out []string
+	out := []string{} // [] in JSON, never null
 	for _, b := range blockers {
 		var n int
 		if err := s.Pool.QueryRow(ctx, b.sql, accountID).Scan(&n); err != nil {

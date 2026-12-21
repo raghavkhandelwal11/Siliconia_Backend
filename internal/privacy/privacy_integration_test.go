@@ -117,7 +117,7 @@ func TestDeleteAccountAnonymisesAndSignsOutEverywhere(t *testing.T) {
 	}
 
 	// Money still on its way blocks deletion.
-	if b, _ := e.svc.Blockers(ctx, id); len(b) != 0 {
+	if b, _ := e.svc.Blockers(ctx, id); b == nil || len(b) != 0 {
 		t.Fatalf("blockers for a clean account: %v", b)
 	}
 	batch := uuid.New()
