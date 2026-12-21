@@ -29,7 +29,7 @@ fmt: ## Format Go code
 lint: ## gofmt check, go vet, staticcheck
 	@test -z "$$(gofmt -l cmd internal db)" || (gofmt -l cmd internal db; echo "run make fmt"; exit 1)
 	go vet ./...
-	go run honnef.co/go/tools/cmd/staticcheck@latest ./...
+	go tool staticcheck ./...
 
 .PHONY: test
 test: ## Unit tests with the race detector
@@ -66,7 +66,7 @@ check-generated: ## Fail if generated code is out of date
 
 .PHONY: vuln
 vuln: ## Known-vulnerability scan
-	go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+	go tool govulncheck ./...
 
 .PHONY: check
 check: lint test check-generated ## Everything CI runs except integration and security jobs

@@ -12,3 +12,8 @@ coverage.out
 .DS_Store
 .idea/
 .vscode/
+
+# Binaries from a bare `go build ./cmd/<name>` at the repo root (use bin/)
+/demo
+/seed
+/worker
