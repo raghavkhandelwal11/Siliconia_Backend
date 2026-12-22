@@ -89,7 +89,7 @@ const TypeHeartbeat = "system:heartbeat"
 // TypeExpireOrders expires unpaid orders and releases their stock (LLD 8.3).
 const TypeExpireOrders = "orders:expire"
 
-// M3 jobs (LLD 11).
+// Membership and launch jobs (LLD 11).
 const (
 	TypeMatureElectrons  = "electrons:mature"
 	TypeExpireElectrons  = "electrons:expire"
@@ -98,7 +98,7 @@ const (
 	TypeLaunchAdmit      = "launches:admit"
 )
 
-// M4 jobs (LLD 11).
+// Creator and discovery jobs (LLD 11).
 const (
 	TypeProductsOfWeek = "discovery:products-of-week"
 	TypeSettlePools    = "creators:settle-pools"
@@ -106,7 +106,7 @@ const (
 	TypeDemoOverdue    = "creators:demo-overdue"
 )
 
-// M5 jobs (LLD 8.10-8.12, 12.4).
+// Payout, health and clean-up jobs (LLD 8.10-8.12, 12.4).
 const (
 	TypePayoutBatch  = "payouts:draft-batch"
 	TypeVerifiedTags = "sellers:verified-tags"

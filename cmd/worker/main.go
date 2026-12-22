@@ -175,12 +175,12 @@ func main() {
 		_, err := prog.Batch(ctx)
 		return err
 	})
-	m5 := &admin.Service{Pool: pool, Q: q, Box: box, Payout: prog.Payout, Log: log}
+	console := &admin.Service{Pool: pool, Q: q, Box: box, Payout: prog.Payout, Log: log}
 	gateway := paymentprovider.NewSim(cfg.SimPayURL, cfg.SimPayAPIKey, []byte(cfg.SimPayWebhookSecret))
-	monitor := &admin.Monitor{Svc: m5, APIURL: cfg.SyntheticAPIURL, Client: &http.Client{Timeout: 10 * time.Second},
+	monitor := &admin.Monitor{Svc: console, APIURL: cfg.SyntheticAPIURL, Client: &http.Client{Timeout: 10 * time.Second},
 		Sims: map[string]string{"sim-pay": cfg.SimPayURL, "sim-ship": cfg.SimShipURL, "sim-kyc": cfg.SimKYCURL, "sim-payout": cfg.SimPayoutURL}}
 	mux.HandleFunc(jobs.TypePayoutBatch, func(ctx context.Context, _ *asynq.Task) error {
-		id, err := m5.CreateBatch(ctx, nil)
+		id, err := console.CreateBatch(ctx, nil)
 		if errors.Is(err, admin.ErrNothingDue) {
 			return nil
 		}
@@ -188,13 +188,13 @@ func main() {
 		return err
 	})
 	mux.HandleFunc(jobs.TypeVerifiedTags, func(ctx context.Context, _ *asynq.Task) error {
-		n, err := m5.RefreshVerifiedTags(ctx)
+		n, err := console.RefreshVerifiedTags(ctx)
 		log.Info("verified tags refreshed", "changed", n)
 		return err
 	})
 	mux.HandleFunc(jobs.TypeSynthetic, func(ctx context.Context, _ *asynq.Task) error { return monitor.Run(ctx) })
 	mux.HandleFunc(jobs.TypeReconcile, func(ctx context.Context, _ *asynq.Task) error {
-		n, err := m5.Reconcile(ctx, gateway, time.Now().In(time.FixedZone("IST", 19800)).AddDate(0, 0, -1))
+		n, err := console.Reconcile(ctx, gateway, time.Now().In(time.FixedZone("IST", 19800)).AddDate(0, 0, -1))
 		log.Info("reconciliation", "issues", n)
 		return err
 	})
@@ -203,16 +203,16 @@ func main() {
 		if n > 0 {
 			log.Info("refunds sent on retry", "count", n)
 		}
-		_, serr := m5.CheckRefunds(ctx)
+		_, serr := console.CheckRefunds(ctx)
 		return errors.Join(err, serr)
 	})
 	mux.HandleFunc(jobs.TypeLedgerCheck, func(ctx context.Context, _ *asynq.Task) error {
-		n, err := m5.CheckLedger(ctx)
+		n, err := console.CheckLedger(ctx)
 		log.Info("ledger invariant", "mismatches", n)
 		return err
 	})
 	mux.HandleFunc(jobs.TypePurge, func(ctx context.Context, _ *asynq.Task) error {
-		n, err := m5.Purge(ctx)
+		n, err := console.Purge(ctx)
 		log.Info("retention purge", "deleted", n)
 		return err
 	})

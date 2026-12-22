@@ -1,4 +1,4 @@
-// Package admin holds M5: seller payouts, the admin console, configuration,
+// Package admin holds seller payouts, the admin console, configuration,
 // legal documents, ledger adjustments, health checks and data-hygiene jobs
 // (LLD 5.3, 8.10-8.12).
 package admin
@@ -25,7 +25,7 @@ import (
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/store"
 )
 
-// Service runs M5.
+// Service runs payouts and the admin console.
 type Service struct {
 	Pool   *pgxpool.Pool
 	Q      *store.Queries
@@ -60,7 +60,7 @@ func configInt(ctx context.Context, q *store.Queries, key string, def int64) int
 func audit(ctx context.Context, q *store.Queries, actor uuid.UUID, action, targetType, targetID string, before, after any) error {
 	b, _ := json.Marshal(before)
 	a, _ := json.Marshal(after)
-	return q.InsertAuditM5(ctx, store.InsertAuditM5Params{ID: newID(), ActorID: &actor, Action: action, TargetType: targetType,
+	return q.InsertAdminAudit(ctx, store.InsertAdminAuditParams{ID: newID(), ActorID: &actor, Action: action, TargetType: targetType,
 		TargetID: targetID, Before: b, After: a})
 }
 

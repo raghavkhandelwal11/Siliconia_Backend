@@ -12,51 +12,6 @@ import (
 	"github.com/google/uuid"
 )
 
-const addIssueMessage = `-- name: AddIssueMessage :one
-INSERT INTO issue_messages (id, issue_id, author_id, author_role, body) VALUES ($1, $2, $3, $4, $5) RETURNING id, issue_id, author_id, author_role, body, created_at
-`
-
-type AddIssueMessageParams struct {
-	ID         uuid.UUID `json:"id"`
-	IssueID    uuid.UUID `json:"issueId"`
-	AuthorID   uuid.UUID `json:"authorId"`
-	AuthorRole string    `json:"authorRole"`
-	Body       string    `json:"body"`
-}
-
-func (q *Queries) AddIssueMessage(ctx context.Context, arg AddIssueMessageParams) (IssueMessage, error) {
-	row := q.db.QueryRow(ctx, addIssueMessage,
-		arg.ID,
-		arg.IssueID,
-		arg.AuthorID,
-		arg.AuthorRole,
-		arg.Body,
-	)
-	var i IssueMessage
-	err := row.Scan(
-		&i.ID,
-		&i.IssueID,
-		&i.AuthorID,
-		&i.AuthorRole,
-		&i.Body,
-		&i.CreatedAt,
-	)
-	return i, err
-}
-
-const closeResolvedIssues = `-- name: CloseResolvedIssues :execrows
-UPDATE issues SET status = 'CLOSED', closed_at = now(), updated_at = now()
-WHERE status = 'RESOLVED' AND resolved_at < now() - interval '7 days'
-`
-
-func (q *Queries) CloseResolvedIssues(ctx context.Context) (int64, error) {
-	result, err := q.db.Exec(ctx, closeResolvedIssues)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
 const completeReturn = `-- name: CompleteReturn :one
 UPDATE return_requests SET status = $1, refund_amount_paise = $2, outcome_note = $3,
   replacement_sub_order_id = $4, updated_at = now()
@@ -121,47 +76,6 @@ type CopyItemAsReplacementParams struct {
 func (q *Queries) CopyItemAsReplacement(ctx context.Context, arg CopyItemAsReplacementParams) error {
 	_, err := q.db.Exec(ctx, copyItemAsReplacement, arg.NewID, arg.SubOrderID, arg.ItemID)
 	return err
-}
-
-const createIssue = `-- name: CreateIssue :one
-INSERT INTO issues (id, number, buyer_id, order_id, order_item_id, type, status) VALUES ($1, $2, $3, $4, $5, $6, 'OPEN')
-RETURNING id, number, buyer_id, order_id, order_item_id, type, status, first_response_at, resolved_at, closed_at, created_at, updated_at
-`
-
-type CreateIssueParams struct {
-	ID          uuid.UUID  `json:"id"`
-	Number      string     `json:"number"`
-	BuyerID     uuid.UUID  `json:"buyerId"`
-	OrderID     uuid.UUID  `json:"orderId"`
-	OrderItemID *uuid.UUID `json:"orderItemId"`
-	Type        string     `json:"type"`
-}
-
-func (q *Queries) CreateIssue(ctx context.Context, arg CreateIssueParams) (Issue, error) {
-	row := q.db.QueryRow(ctx, createIssue,
-		arg.ID,
-		arg.Number,
-		arg.BuyerID,
-		arg.OrderID,
-		arg.OrderItemID,
-		arg.Type,
-	)
-	var i Issue
-	err := row.Scan(
-		&i.ID,
-		&i.Number,
-		&i.BuyerID,
-		&i.OrderID,
-		&i.OrderItemID,
-		&i.Type,
-		&i.Status,
-		&i.FirstResponseAt,
-		&i.ResolvedAt,
-		&i.ClosedAt,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return i, err
 }
 
 const createReplacementSubOrder = `-- name: CreateReplacementSubOrder :one
@@ -252,71 +166,6 @@ func (q *Queries) CreateReturn(ctx context.Context, arg CreateReturnParams) (Ret
 		&i.ReplacementSubOrderID,
 		&i.RefundAmountPaise,
 		&i.OutcomeNote,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return i, err
-}
-
-const getIssue = `-- name: GetIssue :one
-SELECT i.id, i.number, i.buyer_id, i.order_id, i.order_item_id, i.type, i.status, i.first_response_at, i.resolved_at, i.closed_at, i.created_at, i.updated_at, o.number AS order_number FROM issues i JOIN orders o ON o.id = i.order_id WHERE i.id = $1
-`
-
-type GetIssueRow struct {
-	ID              uuid.UUID  `json:"id"`
-	Number          string     `json:"number"`
-	BuyerID         uuid.UUID  `json:"buyerId"`
-	OrderID         uuid.UUID  `json:"orderId"`
-	OrderItemID     *uuid.UUID `json:"orderItemId"`
-	Type            string     `json:"type"`
-	Status          string     `json:"status"`
-	FirstResponseAt *time.Time `json:"firstResponseAt"`
-	ResolvedAt      *time.Time `json:"resolvedAt"`
-	ClosedAt        *time.Time `json:"closedAt"`
-	CreatedAt       time.Time  `json:"createdAt"`
-	UpdatedAt       time.Time  `json:"updatedAt"`
-	OrderNumber     string     `json:"orderNumber"`
-}
-
-func (q *Queries) GetIssue(ctx context.Context, id uuid.UUID) (GetIssueRow, error) {
-	row := q.db.QueryRow(ctx, getIssue, id)
-	var i GetIssueRow
-	err := row.Scan(
-		&i.ID,
-		&i.Number,
-		&i.BuyerID,
-		&i.OrderID,
-		&i.OrderItemID,
-		&i.Type,
-		&i.Status,
-		&i.FirstResponseAt,
-		&i.ResolvedAt,
-		&i.ClosedAt,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.OrderNumber,
-	)
-	return i, err
-}
-
-const getIssueForUpdate = `-- name: GetIssueForUpdate :one
-SELECT id, number, buyer_id, order_id, order_item_id, type, status, first_response_at, resolved_at, closed_at, created_at, updated_at FROM issues WHERE id = $1 FOR UPDATE
-`
-
-func (q *Queries) GetIssueForUpdate(ctx context.Context, id uuid.UUID) (Issue, error) {
-	row := q.db.QueryRow(ctx, getIssueForUpdate, id)
-	var i Issue
-	err := row.Scan(
-		&i.ID,
-		&i.Number,
-		&i.BuyerID,
-		&i.OrderID,
-		&i.OrderItemID,
-		&i.Type,
-		&i.Status,
-		&i.FirstResponseAt,
-		&i.ResolvedAt,
-		&i.ClosedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
@@ -462,61 +311,6 @@ func (q *Queries) GetSellerPickup(ctx context.Context, accountID uuid.UUID) (Get
 	return i, err
 }
 
-const listBuyerIssues = `-- name: ListBuyerIssues :many
-SELECT i.id, i.number, i.buyer_id, i.order_id, i.order_item_id, i.type, i.status, i.first_response_at, i.resolved_at, i.closed_at, i.created_at, i.updated_at, o.number AS order_number FROM issues i JOIN orders o ON o.id = i.order_id
-WHERE i.buyer_id = $1 ORDER BY i.updated_at DESC LIMIT 100
-`
-
-type ListBuyerIssuesRow struct {
-	ID              uuid.UUID  `json:"id"`
-	Number          string     `json:"number"`
-	BuyerID         uuid.UUID  `json:"buyerId"`
-	OrderID         uuid.UUID  `json:"orderId"`
-	OrderItemID     *uuid.UUID `json:"orderItemId"`
-	Type            string     `json:"type"`
-	Status          string     `json:"status"`
-	FirstResponseAt *time.Time `json:"firstResponseAt"`
-	ResolvedAt      *time.Time `json:"resolvedAt"`
-	ClosedAt        *time.Time `json:"closedAt"`
-	CreatedAt       time.Time  `json:"createdAt"`
-	UpdatedAt       time.Time  `json:"updatedAt"`
-	OrderNumber     string     `json:"orderNumber"`
-}
-
-func (q *Queries) ListBuyerIssues(ctx context.Context, buyerID uuid.UUID) ([]ListBuyerIssuesRow, error) {
-	rows, err := q.db.Query(ctx, listBuyerIssues, buyerID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListBuyerIssuesRow{}
-	for rows.Next() {
-		var i ListBuyerIssuesRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.Number,
-			&i.BuyerID,
-			&i.OrderID,
-			&i.OrderItemID,
-			&i.Type,
-			&i.Status,
-			&i.FirstResponseAt,
-			&i.ResolvedAt,
-			&i.ClosedAt,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-			&i.OrderNumber,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listBuyerReturns = `-- name: ListBuyerReturns :many
 SELECT r.id, r.number, r.order_item_id, r.sub_order_id, r.buyer_id, r.seller_id, r.type, r.reason, r.note, r.status, r.reject_reason, r.decided_at, r.pickup_shipment_id, r.replacement_sub_order_id, r.refund_amount_paise, r.outcome_note, r.created_at, r.updated_at, i.product_name, i.variant_attrs, i.cover_key, i.qty, o.number AS order_number, o.id AS order_id, sh.awb
 FROM return_requests r
@@ -590,37 +384,6 @@ func (q *Queries) ListBuyerReturns(ctx context.Context, buyerID uuid.UUID) ([]Li
 			&i.OrderNumber,
 			&i.OrderID,
 			&i.Awb,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listIssueMessages = `-- name: ListIssueMessages :many
-SELECT id, issue_id, author_id, author_role, body, created_at FROM issue_messages WHERE issue_id = $1 ORDER BY created_at, id
-`
-
-func (q *Queries) ListIssueMessages(ctx context.Context, issueID uuid.UUID) ([]IssueMessage, error) {
-	rows, err := q.db.Query(ctx, listIssueMessages, issueID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []IssueMessage{}
-	for rows.Next() {
-		var i IssueMessage
-		if err := rows.Scan(
-			&i.ID,
-			&i.IssueID,
-			&i.AuthorID,
-			&i.AuthorRole,
-			&i.Body,
-			&i.CreatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -765,62 +528,6 @@ func (q *Queries) ListSellerReturns(ctx context.Context, arg ListSellerReturnsPa
 	return items, nil
 }
 
-const listSupportIssues = `-- name: ListSupportIssues :many
-SELECT i.id, i.number, i.buyer_id, i.order_id, i.order_item_id, i.type, i.status, i.first_response_at, i.resolved_at, i.closed_at, i.created_at, i.updated_at, o.number AS order_number FROM issues i JOIN orders o ON o.id = i.order_id
-WHERE ($1::text IS NULL OR i.status = $1::text)
-ORDER BY (i.status IN ('OPEN', 'IN_PROGRESS')) DESC, i.updated_at ASC LIMIT 200
-`
-
-type ListSupportIssuesRow struct {
-	ID              uuid.UUID  `json:"id"`
-	Number          string     `json:"number"`
-	BuyerID         uuid.UUID  `json:"buyerId"`
-	OrderID         uuid.UUID  `json:"orderId"`
-	OrderItemID     *uuid.UUID `json:"orderItemId"`
-	Type            string     `json:"type"`
-	Status          string     `json:"status"`
-	FirstResponseAt *time.Time `json:"firstResponseAt"`
-	ResolvedAt      *time.Time `json:"resolvedAt"`
-	ClosedAt        *time.Time `json:"closedAt"`
-	CreatedAt       time.Time  `json:"createdAt"`
-	UpdatedAt       time.Time  `json:"updatedAt"`
-	OrderNumber     string     `json:"orderNumber"`
-}
-
-func (q *Queries) ListSupportIssues(ctx context.Context, status *string) ([]ListSupportIssuesRow, error) {
-	rows, err := q.db.Query(ctx, listSupportIssues, status)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListSupportIssuesRow{}
-	for rows.Next() {
-		var i ListSupportIssuesRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.Number,
-			&i.BuyerID,
-			&i.OrderID,
-			&i.OrderItemID,
-			&i.Type,
-			&i.Status,
-			&i.FirstResponseAt,
-			&i.ResolvedAt,
-			&i.ClosedAt,
-			&i.CreatedAt,
-			&i.UpdatedAt,
-			&i.OrderNumber,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const markReplacementShipped = `-- name: MarkReplacementShipped :exec
 UPDATE return_requests SET status = 'REPLACEMENT_SHIPPED', updated_at = now()
 WHERE replacement_sub_order_id = $1 AND status = 'RECEIVED'
@@ -897,40 +604,6 @@ func (q *Queries) ScheduleReturnPickup(ctx context.Context, arg ScheduleReturnPi
 		&i.ReplacementSubOrderID,
 		&i.RefundAmountPaise,
 		&i.OutcomeNote,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return i, err
-}
-
-const setIssueStatus = `-- name: SetIssueStatus :one
-UPDATE issues SET status = $1, updated_at = now(),
-  first_response_at = CASE WHEN $2::bool AND first_response_at IS NULL THEN now() ELSE first_response_at END,
-  resolved_at = CASE WHEN $1 = 'RESOLVED' THEN now() WHEN $1 = 'IN_PROGRESS' THEN NULL ELSE resolved_at END,
-  closed_at = CASE WHEN $1 = 'CLOSED' THEN now() ELSE closed_at END
-WHERE id = $3 RETURNING id, number, buyer_id, order_id, order_item_id, type, status, first_response_at, resolved_at, closed_at, created_at, updated_at
-`
-
-type SetIssueStatusParams struct {
-	ToStatus     string    `json:"toStatus"`
-	SupportReply bool      `json:"supportReply"`
-	ID           uuid.UUID `json:"id"`
-}
-
-func (q *Queries) SetIssueStatus(ctx context.Context, arg SetIssueStatusParams) (Issue, error) {
-	row := q.db.QueryRow(ctx, setIssueStatus, arg.ToStatus, arg.SupportReply, arg.ID)
-	var i Issue
-	err := row.Scan(
-		&i.ID,
-		&i.Number,
-		&i.BuyerID,
-		&i.OrderID,
-		&i.OrderItemID,
-		&i.Type,
-		&i.Status,
-		&i.FirstResponseAt,
-		&i.ResolvedAt,
-		&i.ClosedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)

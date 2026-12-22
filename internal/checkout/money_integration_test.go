@@ -235,7 +235,7 @@ func TestRefundWaitsOutAGatewayOutage(t *testing.T) {
 	e := setup(t)
 	bank, _, _ := e.listed("Volt Store", "Volt Cell", 279900, 5)
 	b, addr := e.buyer("9876511111")
-	admin := e.m5()
+	admin := e.console()
 	e.admin()
 	o := b.order(addr, "ONLINE", "key-outage-01", 0, bank)
 	e.pay(checkoutURL(o))

@@ -26,8 +26,6 @@ import (
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/health"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/issues"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/launch"
-	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/m3http"
-	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/m4http"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/membership"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/notify"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/orders"
@@ -120,8 +118,8 @@ func main() {
 	prog := &programmes.Service{Pool: pool, Q: authSvc.Q, Box: authSvc.Box, KYC: kyc.NewSim(cfg.SimKYCURL), Courier: shipments.Provider,
 		Payout: payoutprovider.NewSim(cfg.SimPayoutURL, cfg.SimPayoutAPIKey, []byte(cfg.SimPayoutSecret)), Log: log}
 	shipments.Demos = prog.OnDemoTracking
-	m5 := &admin.Service{Pool: pool, Q: authSvc.Q, Box: authSvc.Box, Payout: prog.Payout, Log: log}
-	prog.SellerPayout = m5.OnPayoutEvent
+	console := &admin.Service{Pool: pool, Q: authSvc.Q, Box: authSvc.Box, Payout: prog.Payout, Log: log}
+	prog.SellerPayout = console.OnPayoutEvent
 	shipments.OnDelivered = programmes.RewardPromoters
 	orderSvc := &orders.Service{Pool: pool, Q: authSvc.Q, Payments: payments, Log: log}
 	shipments.OnUndelivered = orderSvc.OnUndelivered
@@ -134,6 +132,7 @@ func main() {
 		Limiter: limiter, Messages: authSvc.Messages, Log: log,
 	}
 
+	switches := &features.Service{Q: authSvc.Q, TTL: 10 * time.Second}
 	handler := server.New(server.Deps{
 		Log:            log,
 		AllowedOrigins: cfg.AllowedOrigins,
@@ -154,11 +153,14 @@ func main() {
 		Issues:         &issues.Handler{Svc: &issues.Service{Pool: pool, Q: authSvc.Q, Log: log}},
 		Privacy: &privacy.Handler{SignOut: authHandler.ClearCookies,
 			Svc: &privacy.Service{Pool: pool, Box: authSvc.Box, Limiter: authSvc.Limiter, Messages: authSvc.Messages, Sessions: authSvc}},
-		Notify: &notify.Handler{Svc: &notify.Service{Pool: pool, Q: authSvc.Q, Log: log}, Redis: rdb},
-		M3:     &m3http.Handler{Electrons: &electrons.Service{Pool: pool, Q: authSvc.Q}, Membership: members, Launches: launches, Redis: rdb},
-		M4: &m4http.Handler{Reviews: &reviews.Service{Pool: pool, Q: authSvc.Q}, Programmes: prog, Products: products,
-			Features: &features.Service{Q: authSvc.Q, TTL: 10 * time.Second}},
-		M5:             &admin.Handler{Svc: m5},
+		Notify:         &notify.Handler{Svc: &notify.Service{Pool: pool, Q: authSvc.Q, Log: log}, Redis: rdb},
+		Electrons:      &electrons.Handler{Service: &electrons.Service{Pool: pool, Q: authSvc.Q}},
+		Membership:     &membership.Handler{Service: members},
+		Launches:       &launch.Handler{Service: launches, Redis: rdb},
+		Reviews:        &reviews.Handler{Service: &reviews.Service{Pool: pool, Q: authSvc.Q}, Products: products, Features: switches},
+		Programmes:     &programmes.Handler{Service: prog, Features: switches},
+		Features:       switches,
+		Admin:          &admin.Handler{Svc: console},
 		Orders:         &orders.Handler{Svc: orderSvc},
 		WebErrors:      &clienterrors.Handler{Log: log, Limiter: limiter},
 		GuestPerMinute: cfg.GuestRateLimitPerMinute,

@@ -367,7 +367,7 @@ func (s *Service) receive(ctx context.Context, tx pgx.Tx, q *store.Queries, r st
 	case amount == 0:
 		status, note = "REFUNDED", "Nothing to refund on a free replacement unit"
 	case it.PayMethod == "COD" || it.PaymentID == nil:
-		// Paid in cash: the refund goes to a bank account (payouts, M5).
+		// Paid in cash: the refund goes to a bank account (see admin payouts).
 		status, note = "REFUND_PENDING", "Refund to your bank account is being arranged"
 	default:
 		status, note = "REFUNDED", "Refunded to the original payment method"

@@ -36,8 +36,6 @@ import (
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/health"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/issues"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/launch"
-	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/m3http"
-	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/m4http"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/membership"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/notify"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/orders"
@@ -162,13 +160,14 @@ func setup(t *testing.T) *env {
 		Publish: func(ctx context.Context, account uuid.UUID, it notify.Item) error {
 			return rdb.Publish(ctx, notify.Channel(account), notify.MarshalItem(it)).Err()
 		}}
+	switches := &features.Service{Q: q}
 	srv := httptest.NewServer(server.New(server.Deps{
 		Log: log, Health: &health.Handler{}, AuthService: authSvc, Auth: auth.NewHandler(authSvc, nil, false),
 		Cart: &cart.Handler{Svc: &cart.Service{Pool: pool, Q: q}}, Product: &product.Handler{Svc: prods},
 		Payment: &payment.Handler{Svc: pays}, Checkout: &checkout.Handler{Svc: co}, Shipping: &shipping.Handler{Svc: ships}, Orders: &orders.Handler{Svc: ord}, Returns: &returns.Handler{Svc: ret}, Issues: &issues.Handler{Svc: iss}, Notify: &notify.Handler{Svc: note, Redis: rdb, StreamFor: 3 * time.Second},
-		M3: &m3http.Handler{Electrons: led, Membership: mem, Launches: lau, Redis: rdb},
-		M4: &m4http.Handler{Reviews: rev, Programmes: prog, Products: prods, Features: &features.Service{Q: q}},
-		M5: &admin.Handler{Svc: &admin.Service{Pool: pool, Q: q, Box: box2, Log: log}},
+		Electrons: &electrons.Handler{Service: led}, Membership: &membership.Handler{Service: mem}, Launches: &launch.Handler{Service: lau, Redis: rdb},
+		Reviews: &reviews.Handler{Service: rev, Products: prods, Features: switches}, Programmes: &programmes.Handler{Service: prog, Features: switches}, Features: switches,
+		Admin: &admin.Handler{Svc: &admin.Service{Pool: pool, Q: q, Box: box2, Log: log}},
 	}))
 	t.Cleanup(srv.Close)
 	sim := simpay.New(simpay.Config{PublicURL: "http://shop.test", APIKey: "k", WebhookURL: srv.URL + "/api/v1/webhooks/payment",

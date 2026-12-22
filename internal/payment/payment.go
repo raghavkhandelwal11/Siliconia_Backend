@@ -1,5 +1,5 @@
 // Package payment records payments and refunds and applies provider webhooks
-// (LLD 8.3, 12). Checkout (T2.3) and membership (M3) build on it: they create
+// (LLD 8.3, 12). Checkout (T2.3) and membership build on it: they create
 // a payment for their reference and react to the outbox events published here.
 package payment
 
@@ -259,7 +259,7 @@ func (s *Service) apply(ctx context.Context, tx pgx.Tx, q *store.Queries, e prov
 		_, err = outbox.Add(ctx, tx, TopicRefunded, r.Ref, map[string]any{"refundId": r.ID, "paymentId": r.PaymentID, "ref": r.Ref, "amountPaise": r.AmountPaise, "status": r.Status})
 		return nil, err
 	case "mandate.active", "mandate.failed", "mandate.revoked":
-		_, err := outbox.Add(ctx, tx, e.Type, e.Str("mandateId"), e.Data) // membership (M3) reacts
+		_, err := outbox.Add(ctx, tx, e.Type, e.Str("mandateId"), e.Data) // membership reacts
 		return nil, err
 	}
 	s.Log.Info("webhook ignored", "type", e.Type, "event", e.ID)

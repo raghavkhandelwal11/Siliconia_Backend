@@ -20,24 +20,6 @@ func (q *Queries) BumpRefundAttempt(ctx context.Context, id uuid.UUID) error {
 	return err
 }
 
-const claimAlert = `-- name: ClaimAlert :execrows
-INSERT INTO webhook_events (provider, event_id, payload, processed_at) VALUES ($1, $2, '{}', now()) ON CONFLICT DO NOTHING
-`
-
-type ClaimAlertParams struct {
-	Provider string `json:"provider"`
-	EventID  string `json:"eventId"`
-}
-
-// One alert email per event (same table as webhook de-duplication).
-func (q *Queries) ClaimAlert(ctx context.Context, arg ClaimAlertParams) (int64, error) {
-	result, err := q.db.Exec(ctx, claimAlert, arg.Provider, arg.EventID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
 const createPayment = `-- name: CreatePayment :one
 INSERT INTO payments (id, purpose, ref, account_id, provider, amount_paise)
 VALUES ($1, $2, $3, $4, $5, $6)
@@ -461,17 +443,17 @@ func (q *Queries) RefundsToRetry(ctx context.Context) ([]Refund, error) {
 	return items, nil
 }
 
-const releaseAlert = `-- name: ReleaseAlert :exec
-DELETE FROM webhook_events WHERE provider = $1 AND event_id = $2
+const setPaymentCheckoutURL = `-- name: SetPaymentCheckoutURL :exec
+UPDATE payments SET checkout_url = $2 WHERE id = $1
 `
 
-type ReleaseAlertParams struct {
-	Provider string `json:"provider"`
-	EventID  string `json:"eventId"`
+type SetPaymentCheckoutURLParams struct {
+	ID          uuid.UUID `json:"id"`
+	CheckoutUrl *string   `json:"checkoutUrl"`
 }
 
-func (q *Queries) ReleaseAlert(ctx context.Context, arg ReleaseAlertParams) error {
-	_, err := q.db.Exec(ctx, releaseAlert, arg.Provider, arg.EventID)
+func (q *Queries) SetPaymentCheckoutURL(ctx context.Context, arg SetPaymentCheckoutURLParams) error {
+	_, err := q.db.Exec(ctx, setPaymentCheckoutURL, arg.ID, arg.CheckoutUrl)
 	return err
 }
 

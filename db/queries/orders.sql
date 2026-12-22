@@ -78,9 +78,6 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15);
 -- name: SetOrderPayment :exec
 UPDATE orders SET payment_id = $2 WHERE id = $1;
 
--- name: SetPaymentCheckoutURL :exec
-UPDATE payments SET checkout_url = $2 WHERE id = $1;
-
 -- name: GetOrder :one
 SELECT * FROM orders WHERE id = $1;
 
