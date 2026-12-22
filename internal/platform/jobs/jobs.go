@@ -64,6 +64,7 @@ type Periodic struct {
 var Schedule = []Periodic{
 	{Spec: "@every 1m", Type: TypeHeartbeat, Queue: QueueLow},
 	{Spec: "@every 30s", Type: TypeExpireOrders, Queue: QueueCritical},
+	{Spec: "@every 2m", Type: TypeRetryRefunds, Queue: QueueCritical},
 	{Spec: "15 3 * * *", Type: TypeCloseIssues, Queue: QueueLow},
 	{Spec: "5 * * * *", Type: TypeMatureElectrons, Queue: QueueDefault},
 	{Spec: "0 1 * * *", Type: TypeExpireElectrons, Queue: QueueDefault},
@@ -88,7 +89,7 @@ const TypeHeartbeat = "system:heartbeat"
 // TypeExpireOrders expires unpaid orders and releases their stock (LLD 8.3).
 const TypeExpireOrders = "orders:expire"
 
-// M3 jobs (LLD 11).
+// Membership and launch jobs (LLD 11).
 const (
 	TypeMatureElectrons  = "electrons:mature"
 	TypeExpireElectrons  = "electrons:expire"
@@ -97,7 +98,7 @@ const (
 	TypeLaunchAdmit      = "launches:admit"
 )
 
-// M4 jobs (LLD 11).
+// Creator and discovery jobs (LLD 11).
 const (
 	TypeProductsOfWeek = "discovery:products-of-week"
 	TypeSettlePools    = "creators:settle-pools"
@@ -105,7 +106,7 @@ const (
 	TypeDemoOverdue    = "creators:demo-overdue"
 )
 
-// M5 jobs (LLD 8.10-8.12, 12.4).
+// Payout, health and clean-up jobs (LLD 8.10-8.12, 12.4).
 const (
 	TypePayoutBatch  = "payouts:draft-batch"
 	TypeVerifiedTags = "sellers:verified-tags"
@@ -114,6 +115,9 @@ const (
 	TypeLedgerCheck  = "electrons:invariant"
 	TypePurge        = "retention:purge"
 )
+
+// TypeRetryRefunds sends refunds the gateway did not accept (LLD 10).
+const TypeRetryRefunds = "payments:retry-refunds"
 
 // TypeCloseIssues closes issues resolved more than 7 days ago (LLD 10).
 const TypeCloseIssues = "issues:close-resolved"

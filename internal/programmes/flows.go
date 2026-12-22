@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"sort"
@@ -283,12 +284,17 @@ func Shares(pool int64, scores []int64) []int64 {
 	return out
 }
 
+// weights reads the rank weights an admin sets (LLD 6: 1.0, 0.75, 0.5, 0.25)
+// in hundredths, so shares stay whole-number arithmetic.
 func weights(ctx context.Context, q *store.Queries) []int64 {
-	w := []int64{3, 2, 1}
-	if c, err := q.GetConfig(ctx, "creator.rank_weights"); err == nil {
-		var v []int64
+	w := []int64{100, 75, 50, 25}
+	if c, err := q.GetConfig(ctx, "creator.pool.weights"); err == nil {
+		var v []float64
 		if json.Unmarshal(c.Value, &v) == nil && len(v) > 0 {
-			w = v
+			w = make([]int64, len(v))
+			for i, x := range v {
+				w[i] = max(int64(math.Round(x*100)), 0)
+			}
 		}
 	}
 	return w

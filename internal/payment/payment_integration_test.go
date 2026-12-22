@@ -90,11 +90,14 @@ func TestPaymentLoopWithSimPay(t *testing.T) {
 	}
 
 	// Refund part of it; the webhook completes it.
-	r, err := svc.Refund(ctx, co.PaymentID, 500000, 0, "SX-1001-R1", "return")
-	if err != nil || r.Status != "PROCESSING" {
+	r, err := payment.RequestRefund(ctx, svc.Q, co.PaymentID, 500000, 0, "SX-1001-R1", "return")
+	if err == nil {
+		err = svc.SendRefund(ctx, r)
+	}
+	if err != nil || r.Status != "REQUESTED" { // recorded first, then sent
 		t.Fatalf("refund: %+v %v", r, err)
 	}
-	if _, err := svc.Refund(ctx, co.PaymentID, 1500000, 0, "SX-1001-R2", "too much"); err == nil {
+	if _, err := payment.RequestRefund(ctx, svc.Q, co.PaymentID, 1500000, 0, "SX-1001-R2", "too much"); err == nil {
 		t.Fatal("refund above the remaining amount must fail")
 	}
 	sim.Wait()

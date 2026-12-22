@@ -254,44 +254,68 @@ func (s *Service) Cancel(ctx context.Context, by Actor, id uuid.UUID, reason str
 		if err != nil {
 			return err
 		}
-		var spent int32
-		for _, it := range items {
-			if it.Status != "ACTIVE" {
-				continue
-			}
-			if err := q.ReturnSoldStock(ctx, store.ReturnSoldStockParams{ID: it.LotID, Qty: it.Qty}); err != nil {
-				return err
-			}
-			if err := electrons.ReverseItem(ctx, q, d.BuyerID, it.ID); err != nil {
-				return err
-			}
-			spent += it.ElectronsSpent
-		}
-		// Electrons paid for these items come back; only the money part is refunded.
-		if _, err := electrons.Restore(ctx, q, d.BuyerID, electrons.RefOrder, d.OrderID, spent, "Order cancelled"); err != nil {
+		if refund, err = s.unwind(ctx, q, d, items, "CANCELLED", "Order cancelled", id.String()+"-CANCEL", "Order cancelled before shipping"); err != nil {
 			return err
-		}
-		money := d.SubtotalPaise - int64(spent)*100
-		if err := q.SetOrderItemsStatus(ctx, store.SetOrderItemsStatusParams{SubOrderID: id, Status: "CANCELLED"}); err != nil {
-			return err
-		}
-		if d.PayMethod == "ONLINE" && d.PaymentID != nil && money > 0 {
-			paymentID, amount, ref := *d.PaymentID, money, id.String()+"-CANCEL"
-			refund = func(ctx context.Context) {
-				if _, err := s.Payments.Refund(ctx, paymentID, amount, 0, ref, "Order cancelled before shipping"); err != nil {
-					s.Log.Error("cancellation refund failed", "subOrder", id, "err", err)
-				}
-			}
 		}
 		_, err = outbox.Add(ctx, tx, TopicStatusChanged, id.String(), map[string]any{
 			"subOrderId": id, "orderId": d.OrderID, "number": d.Number, "buyerId": d.BuyerID, "sellerId": d.SellerID,
 			"status": store.SubStatusCANCELLED, "by": by.Role, "reason": reason})
 		return err
 	})
-	if err == nil && refund != nil && s.Payments != nil {
+	if err == nil && refund != nil {
 		refund(context.WithoutCancel(ctx))
 	}
 	return err
+}
+
+// unwind undoes a sub-order the buyer never received: the units go back on
+// sale, earned Electrons are cancelled, spent ones come back and the money
+// part of a prepaid order is refunded. The returned func sends the refund
+// after the commit.
+func (s *Service) unwind(ctx context.Context, q *store.Queries, d store.GetSubOrderDetailRow, items []store.OrderItem, itemStatus, note, ref, reason string) (func(context.Context), error) {
+	var spent int32
+	for _, it := range items {
+		if it.Status != "ACTIVE" {
+			continue
+		}
+		if err := q.ReturnSoldStock(ctx, store.ReturnSoldStockParams{ID: it.LotID, Qty: it.Qty}); err != nil {
+			return nil, err
+		}
+		if err := electrons.ReverseItem(ctx, q, d.BuyerID, it.ID); err != nil {
+			return nil, err
+		}
+		spent += it.ElectronsSpent
+	}
+	// Electrons paid for these items come back; only the money part is refunded.
+	if _, err := electrons.Restore(ctx, q, d.BuyerID, electrons.RefOrder, d.OrderID, spent, note); err != nil {
+		return nil, err
+	}
+	if err := q.SetOrderItemsStatus(ctx, store.SetOrderItemsStatusParams{SubOrderID: d.ID, Status: itemStatus}); err != nil {
+		return nil, err
+	}
+	money := d.SubtotalPaise - int64(spent)*100
+	if d.PayMethod != "ONLINE" || d.PaymentID == nil || money <= 0 {
+		return nil, nil
+	}
+	r, err := payment.RequestRefund(ctx, q, *d.PaymentID, money, 0, ref, reason)
+	if err != nil {
+		return nil, err
+	}
+	return s.Payments.AfterCommit(r), nil
+}
+
+// OnUndelivered runs in the courier webhook's transaction when a parcel comes
+// back to the seller: the buyer gets back what they paid.
+func (s *Service) OnUndelivered(ctx context.Context, q *store.Queries, id uuid.UUID) (func(context.Context), error) {
+	d, err := q.GetSubOrderDetail(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	items, err := q.ListSubOrderItems(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return s.unwind(ctx, q, d, items, "RETURNED", "Order could not be delivered", id.String()+"-RTO", "Order could not be delivered")
 }
 
 func deref(s *string) string {

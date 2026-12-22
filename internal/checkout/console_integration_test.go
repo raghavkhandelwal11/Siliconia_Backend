@@ -16,7 +16,7 @@ import (
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/store"
 )
 
-func (e *env) m5() *admin.Service {
+func (e *env) console() *admin.Service {
 	box, _ := crypto.NewBox(config.DevKey("encryption-master"))
 	s := &admin.Service{Pool: e.pool, Q: store.New(e.pool), Box: box, Payout: e.prog.Payout, Log: e.prog.Log}
 	e.prog.SellerPayout = s.OnPayoutEvent
@@ -57,19 +57,19 @@ func (e *env) payoutOf(seller uuid.UUID) store.Payout {
 
 func TestSellerPayoutBatchSettlesAndRetriesFailures(t *testing.T) {
 	e := setup(t)
-	m5 := e.m5()
+	console := e.console()
 	good, _, sellerA := e.listed("Volt Store", "Volt Cell", 100000, 5)
 	bad, _, sellerB := e.listed("Bad Bank Store", "Bad Cell", 50000, 5)
 	e.pickup(sellerA)
 	e.pickup(sellerB)
-	e.bank(m5, sellerA, "123456789012")
-	e.bank(m5, sellerB, "000000000000") // the simulator rejects this account
+	e.bank(console, sellerA, "123456789012")
+	e.bank(console, sellerB, "000000000000") // the simulator rejects this account
 	b, addr := e.buyer("9876500051")
 	e.delivered(b, addr, good, sellerA, "COD", "key-po-a")
 	e.delivered(b, addr, bad, sellerB, "COD", "key-po-b")
 
 	// Still inside the return window: nothing is due.
-	if _, err := m5.CreateBatch(e.ctx, nil); !errors.Is(err, admin.ErrNothingDue) {
+	if _, err := console.CreateBatch(e.ctx, nil); !errors.Is(err, admin.ErrNothingDue) {
 		t.Fatalf("batch inside return window: %v", err)
 	}
 	if _, err := e.pool.Exec(e.ctx, `UPDATE sub_orders SET return_window_ends_at = now() - interval '1 minute'`); err != nil {
@@ -82,7 +82,7 @@ func TestSellerPayoutBatchSettlesAndRetriesFailures(t *testing.T) {
 	errs := make([]error, 2)
 	for i := range 2 {
 		wg.Add(1)
-		go func() { defer wg.Done(); ids[i], errs[i] = m5.CreateBatch(e.ctx, nil) }()
+		go func() { defer wg.Done(); ids[i], errs[i] = console.CreateBatch(e.ctx, nil) }()
 	}
 	wg.Wait()
 	var batch uuid.UUID
@@ -100,13 +100,13 @@ func TestSellerPayoutBatchSettlesAndRetriesFailures(t *testing.T) {
 	}
 
 	approver, other := e.admin(), e.admin()
-	if err := m5.Release(e.ctx, approver, batch); err == nil {
+	if err := console.Release(e.ctx, approver, batch); err == nil {
 		t.Fatal("released before approval")
 	}
-	if err := m5.Approve(e.ctx, approver, batch); err != nil {
+	if err := console.Approve(e.ctx, approver, batch); err != nil {
 		t.Fatal(err)
 	}
-	if err := m5.Release(e.ctx, other, batch); err != nil {
+	if err := console.Release(e.ctx, other, batch); err != nil {
 		t.Fatal(err)
 	}
 
@@ -129,15 +129,15 @@ func TestSellerPayoutBatchSettlesAndRetriesFailures(t *testing.T) {
 	}
 
 	// The failed seller's sub-order goes into the next batch; the paid one does not.
-	next, err := m5.CreateBatch(e.ctx, &approver)
+	next, err := console.CreateBatch(e.ctx, &approver)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ps, _ := m5.Q.BatchPayouts(e.ctx, next)
+	ps, _ := console.Q.BatchPayouts(e.ctx, next)
 	if len(ps) != 1 || ps[0].SellerID != sellerB {
 		t.Fatalf("retry batch: %+v", ps)
 	}
-	if err := m5.Cancel(e.ctx, approver, next); err != nil {
+	if err := console.Cancel(e.ctx, approver, next); err != nil {
 		t.Fatal(err)
 	}
 	_ = e.pool.QueryRow(e.ctx, `SELECT count(*) FROM payout_claims c JOIN payouts p ON p.id = c.payout_id WHERE p.batch_id = $1`, next).Scan(&claims)
@@ -146,10 +146,10 @@ func TestSellerPayoutBatchSettlesAndRetriesFailures(t *testing.T) {
 	}
 
 	// Statement: the seller sees only their own payout.
-	if _, err := m5.Statement(e.ctx, sellerB, pa.ID, false); err == nil {
+	if _, err := console.Statement(e.ctx, sellerB, pa.ID, false); err == nil {
 		t.Fatal("seller read another seller's statement")
 	}
-	if csv, err := m5.Statement(e.ctx, sellerA, pa.ID, false); err != nil || len(csv) == 0 {
+	if csv, err := console.Statement(e.ctx, sellerA, pa.ID, false); err != nil || len(csv) == 0 {
 		t.Fatalf("statement: %v", err)
 	}
 	var audits int
@@ -161,36 +161,36 @@ func TestSellerPayoutBatchSettlesAndRetriesFailures(t *testing.T) {
 
 func TestLedgerAdjustmentNeedsSecondAdmin(t *testing.T) {
 	e := setup(t)
-	m5 := e.m5()
+	console := e.console()
 	e.buyer("9876500052")
 	acc := e.accountID("9876500052")
 	a, b := e.admin(), e.admin()
 
-	r, err := m5.RequestAdjustment(e.ctx, a, acc, 50, "Goodwill credit")
+	r, err := console.RequestAdjustment(e.ctx, a, acc, 50, "Goodwill credit")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := m5.DecideAdjustment(e.ctx, a, r.ID, true); err == nil {
+	if err := console.DecideAdjustment(e.ctx, a, r.ID, true); err == nil {
 		t.Fatal("requester approved their own adjustment")
 	}
-	if err := m5.DecideAdjustment(e.ctx, b, r.ID, true); err != nil {
+	if err := console.DecideAdjustment(e.ctx, b, r.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	if err := m5.DecideAdjustment(e.ctx, b, r.ID, true); err == nil {
+	if err := console.DecideAdjustment(e.ctx, b, r.ID, true); err == nil {
 		t.Fatal("applied twice")
 	}
-	d, _ := m5.RequestAdjustment(e.ctx, a, acc, -20, "Correct duplicate")
-	if err := m5.DecideAdjustment(e.ctx, b, d.ID, true); err != nil {
+	d, _ := console.RequestAdjustment(e.ctx, a, acc, -20, "Correct duplicate")
+	if err := console.DecideAdjustment(e.ctx, b, d.ID, true); err != nil {
 		t.Fatal(err)
 	}
-	over, _ := m5.RequestAdjustment(e.ctx, a, acc, -100, "Too much")
-	if err := m5.DecideAdjustment(e.ctx, b, over.ID, true); err == nil {
+	over, _ := console.RequestAdjustment(e.ctx, a, acc, -100, "Too much")
+	if err := console.DecideAdjustment(e.ctx, b, over.ID, true); err == nil {
 		t.Fatal("debited more than the balance")
 	}
 	if avail, _, inv := e.available(acc); avail != 30 || inv != 30 {
 		t.Fatalf("balance %d invariant %d", avail, inv)
 	}
-	if n, err := m5.CheckLedger(e.ctx); err != nil || n != 0 {
+	if n, err := console.CheckLedger(e.ctx); err != nil || n != 0 {
 		t.Fatalf("ledger check: %d %v", n, err)
 	}
 }
@@ -203,13 +203,13 @@ func (f fakeSettler) Settlement(context.Context, string) ([]paymentprovider.Sett
 
 func TestHealthIncidentsConfigAndReconciliation(t *testing.T) {
 	e := setup(t)
-	m5 := e.m5()
+	console := e.console()
 	admin := e.admin()
 	msg := "HTTP 503"
 
 	// One failure is noise; two in a row open one incident and alert once.
 	for i := 0; i < 3; i++ {
-		if err := m5.Record(e.ctx, "search", false, 12, &msg); err != nil {
+		if err := console.Record(e.ctx, "search", false, 12, &msg); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -218,7 +218,7 @@ func TestHealthIncidentsConfigAndReconciliation(t *testing.T) {
 	if open != 1 || e.outbox("health.incident_opened") != 1 {
 		t.Fatalf("incidents %d alerts %d", open, e.outbox("health.incident_opened"))
 	}
-	if err := m5.Record(e.ctx, "search", true, 8, nil); err != nil {
+	if err := console.Record(e.ctx, "search", true, 8, nil); err != nil {
 		t.Fatal(err)
 	}
 	_ = e.pool.QueryRow(e.ctx, `SELECT count(*) FROM incidents WHERE resolved_at IS NULL`).Scan(&open)
@@ -230,14 +230,14 @@ func TestHealthIncidentsConfigAndReconciliation(t *testing.T) {
 	if _, err := e.pool.Exec(e.ctx, `INSERT INTO config (key, value) VALUES ('payouts.tds_bps', '10')`); err != nil {
 		t.Fatal(err)
 	}
-	if err := m5.SetConfig(e.ctx, admin, "payouts.tds_bps", []byte("20"), 7); err == nil {
+	if err := console.SetConfig(e.ctx, admin, "payouts.tds_bps", []byte("20"), 7); err == nil {
 		t.Fatal("stale version accepted")
 	}
-	c, _ := m5.Q.GetConfig(e.ctx, "payouts.tds_bps")
-	if err := m5.SetConfig(e.ctx, admin, "payouts.tds_bps", []byte("20"), c.Version); err != nil {
+	c, _ := console.Q.GetConfig(e.ctx, "payouts.tds_bps")
+	if err := console.SetConfig(e.ctx, admin, "payouts.tds_bps", []byte("20"), c.Version); err != nil {
 		t.Fatal(err)
 	}
-	if h, _ := m5.Q.ConfigHistory(e.ctx, "payouts.tds_bps"); len(h) != 1 {
+	if h, _ := console.Q.ConfigHistory(e.ctx, "payouts.tds_bps"); len(h) != 1 {
 		t.Fatalf("history: %+v", h)
 	}
 
@@ -252,7 +252,7 @@ func TestHealthIncidentsConfigAndReconciliation(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	n, err := m5.Reconcile(e.ctx, fakeSettler{{Ref: "ORD-A", Amount: 1000}, {Ref: "ORD-B", Amount: 2500}}, day)
+	n, err := console.Reconcile(e.ctx, fakeSettler{{Ref: "ORD-A", Amount: 1000}, {Ref: "ORD-B", Amount: 2500}}, day)
 	if err != nil || n != 2 {
 		t.Fatalf("recon: %d %v", n, err)
 	}
@@ -260,7 +260,7 @@ func TestHealthIncidentsConfigAndReconciliation(t *testing.T) {
 	// Suspension revokes sessions and is audited; terms need re-acceptance.
 	e.buyer("9876500053")
 	acc := e.accountID("9876500053")
-	if err := m5.SetAccountStatus(e.ctx, admin, acc, true, "Fraud review"); err != nil {
+	if err := console.SetAccountStatus(e.ctx, admin, acc, true, "Fraud review"); err != nil {
 		t.Fatal(err)
 	}
 	var live int
@@ -269,21 +269,21 @@ func TestHealthIncidentsConfigAndReconciliation(t *testing.T) {
 		t.Fatalf("sessions still live: %d", live)
 	}
 	for _, k := range []string{"TERMS", "PRIVACY"} { // the test reset empties the seeded documents
-		if _, err := m5.PublishLegal(e.ctx, admin, k, k, "Text."); err != nil {
+		if _, err := console.PublishLegal(e.ctx, admin, k, k, "Text."); err != nil {
 			t.Fatal(err)
 		}
 	}
-	pending, _ := m5.Q.PendingLegal(e.ctx, acc)
+	pending, _ := console.Q.PendingLegal(e.ctx, acc)
 	if len(pending) != 2 {
 		t.Fatalf("pending legal: %d", len(pending))
 	}
-	if err := m5.AcceptLegal(e.ctx, acc, []uuid.UUID{pending[0].ID, pending[1].ID}, "203.0.113.9"); err != nil {
+	if err := console.AcceptLegal(e.ctx, acc, []uuid.UUID{pending[0].ID, pending[1].ID}, "203.0.113.9"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := m5.PublishLegal(e.ctx, admin, "TERMS", "Terms of use", "Updated terms."); err != nil {
+	if _, err := console.PublishLegal(e.ctx, admin, "TERMS", "Terms of use", "Updated terms."); err != nil {
 		t.Fatal(err)
 	}
-	if pending, _ = m5.Q.PendingLegal(e.ctx, acc); len(pending) != 1 || pending[0].Version != 2 {
+	if pending, _ = console.Q.PendingLegal(e.ctx, acc); len(pending) != 1 || pending[0].Version != 2 {
 		t.Fatalf("re-acceptance: %+v", pending)
 	}
 

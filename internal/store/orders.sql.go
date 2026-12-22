@@ -854,20 +854,6 @@ func (q *Queries) SetOrderPayment(ctx context.Context, arg SetOrderPaymentParams
 	return err
 }
 
-const setPaymentCheckoutURL = `-- name: SetPaymentCheckoutURL :exec
-UPDATE payments SET checkout_url = $2 WHERE id = $1
-`
-
-type SetPaymentCheckoutURLParams struct {
-	ID          uuid.UUID `json:"id"`
-	CheckoutUrl *string   `json:"checkoutUrl"`
-}
-
-func (q *Queries) SetPaymentCheckoutURL(ctx context.Context, arg SetPaymentCheckoutURLParams) error {
-	_, err := q.db.Exec(ctx, setPaymentCheckoutURL, arg.ID, arg.CheckoutUrl)
-	return err
-}
-
 const setSubOrdersStatus = `-- name: SetSubOrdersStatus :exec
 UPDATE sub_orders SET status = $2, version = version + 1 WHERE order_id = $1
 `

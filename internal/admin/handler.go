@@ -13,7 +13,7 @@ import (
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/store"
 )
 
-// Handler serves M5.
+// Handler serves seller payouts and the admin console.
 type Handler struct{ Svc *Service }
 
 // PublicRoutes need no session.

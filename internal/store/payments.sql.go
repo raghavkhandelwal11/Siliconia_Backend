@@ -11,9 +11,19 @@ import (
 	"github.com/google/uuid"
 )
 
+const bumpRefundAttempt = `-- name: BumpRefundAttempt :exec
+UPDATE refunds SET attempts = attempts + 1, updated_at = now() WHERE id = $1
+`
+
+func (q *Queries) BumpRefundAttempt(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, bumpRefundAttempt, id)
+	return err
+}
+
 const createPayment = `-- name: CreatePayment :one
 INSERT INTO payments (id, purpose, ref, account_id, provider, amount_paise)
 VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT (ref) DO UPDATE SET updated_at = now()
 RETURNING id, purpose, ref, account_id, provider, provider_order_id, provider_payment_id, method, amount_paise, status, failure_code, mandate_id, captured_at, created_at, updated_at, checkout_url
 `
 
@@ -26,6 +36,7 @@ type CreatePaymentParams struct {
 	AmountPaise int64      `json:"amountPaise"`
 }
 
+// Two requests can ask for the same ref at once; both get the one row.
 func (q *Queries) CreatePayment(ctx context.Context, arg CreatePaymentParams) (Payment, error) {
 	row := q.db.QueryRow(ctx, createPayment,
 		arg.ID,
@@ -60,7 +71,7 @@ func (q *Queries) CreatePayment(ctx context.Context, arg CreatePaymentParams) (P
 const createRefund = `-- name: CreateRefund :one
 INSERT INTO refunds (id, payment_id, ref, amount_paise, electrons, reason)
 VALUES ($1, $2, $3, $4, $5, $6)
-RETURNING id, payment_id, ref, amount_paise, electrons, status, provider_refund_id, reason, created_at, updated_at
+RETURNING id, payment_id, ref, amount_paise, electrons, status, provider_refund_id, reason, created_at, updated_at, attempts
 `
 
 type CreateRefundParams struct {
@@ -93,6 +104,7 @@ func (q *Queries) CreateRefund(ctx context.Context, arg CreateRefundParams) (Ref
 		&i.Reason,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Attempts,
 	)
 	return i, err
 }
@@ -181,8 +193,36 @@ func (q *Queries) GetPaymentByRef(ctx context.Context, ref string) (Payment, err
 	return i, err
 }
 
+const getPaymentForUpdate = `-- name: GetPaymentForUpdate :one
+SELECT id, purpose, ref, account_id, provider, provider_order_id, provider_payment_id, method, amount_paise, status, failure_code, mandate_id, captured_at, created_at, updated_at, checkout_url FROM payments WHERE id = $1 FOR UPDATE
+`
+
+func (q *Queries) GetPaymentForUpdate(ctx context.Context, id uuid.UUID) (Payment, error) {
+	row := q.db.QueryRow(ctx, getPaymentForUpdate, id)
+	var i Payment
+	err := row.Scan(
+		&i.ID,
+		&i.Purpose,
+		&i.Ref,
+		&i.AccountID,
+		&i.Provider,
+		&i.ProviderOrderID,
+		&i.ProviderPaymentID,
+		&i.Method,
+		&i.AmountPaise,
+		&i.Status,
+		&i.FailureCode,
+		&i.MandateID,
+		&i.CapturedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.CheckoutUrl,
+	)
+	return i, err
+}
+
 const getRefundByProviderID = `-- name: GetRefundByProviderID :one
-SELECT id, payment_id, ref, amount_paise, electrons, status, provider_refund_id, reason, created_at, updated_at FROM refunds WHERE provider_refund_id = $1
+SELECT id, payment_id, ref, amount_paise, electrons, status, provider_refund_id, reason, created_at, updated_at, attempts FROM refunds WHERE provider_refund_id = $1
 `
 
 func (q *Queries) GetRefundByProviderID(ctx context.Context, providerRefundID *string) (Refund, error) {
@@ -199,6 +239,7 @@ func (q *Queries) GetRefundByProviderID(ctx context.Context, providerRefundID *s
 		&i.Reason,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Attempts,
 	)
 	return i, err
 }
@@ -292,7 +333,7 @@ func (q *Queries) MarkPaymentFailed(ctx context.Context, arg MarkPaymentFailedPa
 
 const markRefundDone = `-- name: MarkRefundDone :one
 UPDATE refunds SET status = $2, updated_at = now() WHERE provider_refund_id = $1 AND status <> 'REFUNDED'
-RETURNING id, payment_id, ref, amount_paise, electrons, status, provider_refund_id, reason, created_at, updated_at
+RETURNING id, payment_id, ref, amount_paise, electrons, status, provider_refund_id, reason, created_at, updated_at, attempts
 `
 
 type MarkRefundDoneParams struct {
@@ -314,6 +355,7 @@ func (q *Queries) MarkRefundDone(ctx context.Context, arg MarkRefundDoneParams) 
 		&i.Reason,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Attempts,
 	)
 	return i, err
 }
@@ -363,6 +405,58 @@ func (q *Queries) RefundedTotal(ctx context.Context, paymentID uuid.UUID) (int64
 	return column_1, err
 }
 
+const refundsToRetry = `-- name: RefundsToRetry :many
+SELECT id, payment_id, ref, amount_paise, electrons, status, provider_refund_id, reason, created_at, updated_at, attempts FROM refunds WHERE status = 'REQUESTED' AND updated_at < now() - least(2 + attempts * 5, 60) * interval '1 minute'
+ORDER BY created_at LIMIT 50
+`
+
+// Refunds the gateway never accepted: tried again after 2 minutes, then less often, up to hourly.
+func (q *Queries) RefundsToRetry(ctx context.Context) ([]Refund, error) {
+	rows, err := q.db.Query(ctx, refundsToRetry)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Refund{}
+	for rows.Next() {
+		var i Refund
+		if err := rows.Scan(
+			&i.ID,
+			&i.PaymentID,
+			&i.Ref,
+			&i.AmountPaise,
+			&i.Electrons,
+			&i.Status,
+			&i.ProviderRefundID,
+			&i.Reason,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Attempts,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const setPaymentCheckoutURL = `-- name: SetPaymentCheckoutURL :exec
+UPDATE payments SET checkout_url = $2 WHERE id = $1
+`
+
+type SetPaymentCheckoutURLParams struct {
+	ID          uuid.UUID `json:"id"`
+	CheckoutUrl *string   `json:"checkoutUrl"`
+}
+
+func (q *Queries) SetPaymentCheckoutURL(ctx context.Context, arg SetPaymentCheckoutURLParams) error {
+	_, err := q.db.Exec(ctx, setPaymentCheckoutURL, arg.ID, arg.CheckoutUrl)
+	return err
+}
+
 const setProviderOrder = `-- name: SetProviderOrder :exec
 UPDATE payments SET provider_order_id = $2, updated_at = now() WHERE id = $1
 `
@@ -378,7 +472,7 @@ func (q *Queries) SetProviderOrder(ctx context.Context, arg SetProviderOrderPara
 }
 
 const setRefundProvider = `-- name: SetRefundProvider :exec
-UPDATE refunds SET provider_refund_id = $2, status = 'PROCESSING', updated_at = now() WHERE id = $1
+UPDATE refunds SET provider_refund_id = $2, status = 'PROCESSING', updated_at = now() WHERE id = $1 AND status = 'REQUESTED'
 `
 
 type SetRefundProviderParams struct {
@@ -389,4 +483,41 @@ type SetRefundProviderParams struct {
 func (q *Queries) SetRefundProvider(ctx context.Context, arg SetRefundProviderParams) error {
 	_, err := q.db.Exec(ctx, setRefundProvider, arg.ID, arg.ProviderRefundID)
 	return err
+}
+
+const stuckRefunds = `-- name: StuckRefunds :many
+SELECT id, payment_id, ref, amount_paise, electrons, status, provider_refund_id, reason, created_at, updated_at, attempts FROM refunds WHERE status = 'FAILED' OR (status = 'REQUESTED' AND attempts >= 3) ORDER BY created_at LIMIT 100
+`
+
+// Refunds a person must look at: three failed attempts, or refused by the bank.
+func (q *Queries) StuckRefunds(ctx context.Context) ([]Refund, error) {
+	rows, err := q.db.Query(ctx, stuckRefunds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Refund{}
+	for rows.Next() {
+		var i Refund
+		if err := rows.Scan(
+			&i.ID,
+			&i.PaymentID,
+			&i.Ref,
+			&i.AmountPaise,
+			&i.Electrons,
+			&i.Status,
+			&i.ProviderRefundID,
+			&i.Reason,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Attempts,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }

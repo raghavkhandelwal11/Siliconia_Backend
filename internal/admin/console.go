@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/electrons"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/features"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/db"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/httpx"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/store"
@@ -52,6 +53,11 @@ func (s *Service) SetAccountStatus(ctx context.Context, admin, account uuid.UUID
 func (s *Service) SetConfig(ctx context.Context, admin uuid.UUID, key string, value json.RawMessage, expectedVersion int32) error {
 	if !json.Valid(value) || len(value) > 8<<10 {
 		return httpx.ErrValidation.WithDetail("The value must be valid JSON under 8 KB")
+	}
+	if strings.HasPrefix(key, features.Prefix) {
+		if _, err := features.Parse(value); err != nil {
+			return httpx.ErrValidation.WithDetail("Switch not saved: " + err.Error())
+		}
 	}
 	return db.InTx(ctx, s.Pool, func(tx pgx.Tx) error {
 		q := s.Q.WithTx(tx)

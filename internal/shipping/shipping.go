@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"sync"
@@ -32,6 +33,9 @@ var (
 	ErrShippingDown   = httpx.ErrUnavailable.WithDetail("The courier service is not responding. Try again in a minute")
 )
 
+// errUnknownShipment makes the courier send a scan again.
+var errUnknownShipment = errors.New("tracking for a shipment that is not saved")
+
 // Service books shipments and tracks them.
 type Service struct {
 	Pool     *pgxpool.Pool
@@ -40,6 +44,9 @@ type Service struct {
 	Log      *slog.Logger
 	// OnDelivered runs for delivered items (promoter rewards).
 	OnDelivered func(ctx context.Context, q *store.Queries, items []uuid.UUID, windowEnd time.Time) error
+	// OnUndelivered runs when a parcel is back with the seller (stock and
+	// refund); it may return work for after the commit.
+	OnUndelivered func(ctx context.Context, q *store.Queries, subOrder uuid.UUID) (func(context.Context), error)
 	// Demos applies scans on demo units sent to creators (programmes module).
 	Demos func(ctx context.Context, tx pgx.Tx, q *store.Queries, sh store.Shipment, status string) error
 	// Returns applies scans on return pickups (the returns module).
@@ -261,8 +268,9 @@ func (s *Service) HandleWebhook(r *http.Request) error {
 func (s *Service) apply(ctx context.Context, tx pgx.Tx, q *store.Queries, e provider.Event, after *[]func(context.Context)) error {
 	sh, err := q.GetShipmentByAWBForUpdate(ctx, e.AWB)
 	if errors.Is(err, pgx.ErrNoRows) {
-		s.Log.Warn("tracking for unknown shipment", "awb", e.AWB)
-		return nil
+		// The first scans can arrive before Ship has committed the booking.
+		// Failing makes the courier send them again; accepting would lose them.
+		return fmt.Errorf("%w: %s", errUnknownShipment, e.AWB)
 	}
 	if err != nil {
 		return err
@@ -341,6 +349,15 @@ func (s *Service) apply(ctx context.Context, tx pgx.Tx, q *store.Queries, e prov
 		}
 	} else if _, err := q.SetSubOrderStatus(ctx, store.SetSubOrderStatusParams{ID: so.ID, Status: next}); err != nil {
 		return err
+	}
+	if next == store.SubStatusRTO && s.OnUndelivered != nil {
+		fn, err := s.OnUndelivered(ctx, q, so.ID)
+		if err != nil {
+			return err
+		}
+		if fn != nil {
+			*after = append(*after, fn)
+		}
 	}
 	_, err = outbox.Add(ctx, tx, TopicStatusChanged, so.ID.String(), map[string]any{
 		"subOrderId": so.ID, "orderId": so.OrderID, "status": next, "awb": sh.Awb, "tracking": e.Status, "at": e.At})

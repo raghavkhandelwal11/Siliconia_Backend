@@ -11,6 +11,53 @@ servers:
 security:
   - sessionCookie: []
 paths:
+  /features:
+    get:
+      operationId: getFeatures
+      summary: Which switched features the caller has
+      description: Guests see what is on for everyone. Admins change the switches in Settings (config keys features.*).
+      tags: [system]
+      security: []
+      responses:
+        "200":
+          description: Each feature, on or off for the caller
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [features]
+                properties:
+                  features:
+                    type: object
+                    required: [recommendations, creator_applications, promoter_applications]
+                    properties:
+                      recommendations: { type: boolean }
+                      creator_applications: { type: boolean }
+                      promoter_applications: { type: boolean }
+        "429": { $ref: "#/components/responses/RateLimited" }
+  /client-errors:
+    post:
+      operationId: reportClientError
+      summary: The web app reports an error it hit
+      description: Always answers 204. The text is cut, the query string is dropped and reports are rate limited.
+      tags: [system]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [message]
+              properties:
+                message: { type: string, maxLength: 500 }
+                stack: { type: string, maxLength: 3000 }
+                path: { type: string }
+                digest: { type: string }
+                source: { type: string, enum: [browser, server] }
+      responses:
+        "204": { description: Received }
+        "429": { $ref: "#/components/responses/RateLimited" }
   /healthz:
     get:
       operationId: getHealthz

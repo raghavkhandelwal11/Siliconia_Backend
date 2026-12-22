@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
-# Deploys main on the VM and rolls back if the new version is not healthy
+# Deploys a version on the VM (default: main) and rolls back if the new version is not healthy
 # within 3 minutes: the schema back to the version it had (the new release's
 # Down migrations), then the previous code. Run by the deploy workflow over
 # SSH, or by hand. Changes to this file take effect from the NEXT deploy: the
 # copy on the server runs first and only then updates the code.
+#   deploy.sh              the newest main
+#   deploy.sh v1.4.0       a release tag or a commit that is on main; an older
+#                          one goes back to it (the schema stays: migrations
+#                          are expand-only, so older code runs on it)
 #   SILICONICS_PROFILE=full  (Ampere VM): builds both repos on the server.
 #   SILICONICS_PROFILE=lite  (1 GB VM):   pulls the backend image built by the
 #                            images workflow; the web app is on Netlify.
@@ -39,8 +43,13 @@ prev_back=$(git -C "$BACK" rev-parse HEAD)
 prev_front=""
 [ "$PROFILE" = full ] && prev_front=$(git -C "$FRONT" rev-parse HEAD)
 
-echo "==> Updating to main ($PROFILE)"
-git -C "$BACK" fetch -q origin main && git -C "$BACK" checkout -q --detach origin/main
+REF="${1:-origin/main}"
+[[ "$REF" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] || { echo "Not a version: $REF" >&2; exit 2; }
+echo "==> Updating to $REF ($PROFILE)"
+git -C "$BACK" fetch -q --tags origin main
+target=$(git -C "$BACK" rev-parse --verify -q "$REF^{commit}") || { echo "Unknown version: $REF" >&2; exit 2; }
+git -C "$BACK" merge-base --is-ancestor "$target" origin/main || { echo "$REF is not on main, so it has not passed the checks" >&2; exit 2; }
+git -C "$BACK" checkout -q --detach "$target"
 [ "$PROFILE" = full ] && git -C "$FRONT" fetch -q origin main && git -C "$FRONT" checkout -q --detach origin/main
 
 up() { # $1 = backend commit to run

@@ -1030,6 +1030,7 @@ type Refund struct {
 	Reason           *string   `json:"reason"`
 	CreatedAt        time.Time `json:"createdAt"`
 	UpdatedAt        time.Time `json:"updatedAt"`
+	Attempts         int32     `json:"attempts"`
 }
 
 type ReturnRequest struct {

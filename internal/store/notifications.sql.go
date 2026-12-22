@@ -12,6 +12,24 @@ import (
 	"github.com/google/uuid"
 )
 
+const claimAlert = `-- name: ClaimAlert :execrows
+INSERT INTO webhook_events (provider, event_id, payload, processed_at) VALUES ($1, $2, '{}', now()) ON CONFLICT DO NOTHING
+`
+
+type ClaimAlertParams struct {
+	Provider string `json:"provider"`
+	EventID  string `json:"eventId"`
+}
+
+// One alert email per event (same table as webhook de-duplication).
+func (q *Queries) ClaimAlert(ctx context.Context, arg ClaimAlertParams) (int64, error) {
+	result, err := q.db.Exec(ctx, claimAlert, arg.Provider, arg.EventID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const countUnread = `-- name: CountUnread :one
 SELECT count(*)::int FROM notifications WHERE account_id = $1 AND read_at IS NULL
 `
@@ -203,6 +221,20 @@ func (q *Queries) RecordDelivery(ctx context.Context, arg RecordDeliveryParams) 
 		arg.ProviderRef,
 		arg.Error,
 	)
+	return err
+}
+
+const releaseAlert = `-- name: ReleaseAlert :exec
+DELETE FROM webhook_events WHERE provider = $1 AND event_id = $2
+`
+
+type ReleaseAlertParams struct {
+	Provider string `json:"provider"`
+	EventID  string `json:"eventId"`
+}
+
+func (q *Queries) ReleaseAlert(ctx context.Context, arg ReleaseAlertParams) error {
+	_, err := q.db.Exec(ctx, releaseAlert, arg.Provider, arg.EventID)
 	return err
 }
 

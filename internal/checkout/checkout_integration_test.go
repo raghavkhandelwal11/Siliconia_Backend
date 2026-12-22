@@ -32,11 +32,10 @@ import (
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/catalogue"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/checkout"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/electrons"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/features"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/health"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/issues"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/launch"
-	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/m3http"
-	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/m4http"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/membership"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/notify"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/orders"
@@ -100,6 +99,9 @@ type env struct {
 	prog   *programmes.Service
 	rev    *reviews.Service
 	paysim *simpayout.Sim
+	pays   *payment.Service
+	gate   *gateway
+	auth   *auth.Service
 }
 
 func setup(t *testing.T) *env {
@@ -133,6 +135,7 @@ func setup(t *testing.T) *env {
 	authSvc := &auth.Service{Pool: pool, Q: q, Redis: rdb, Messages: in, Signer: signer, Box: box, Pepper: []byte("p"), Log: log}
 	secret := []byte("whsec-test")
 	pays := &payment.Service{Pool: pool, Q: q, Log: log}
+	gate := &gateway{}
 	shipSecret := []byte("ship-secret")
 	ships := &shipping.Service{Pool: pool, Q: q, Log: log}
 	co := &checkout.Service{Pool: pool, Q: q, Payments: pays, PublicURL: "http://shop.test", Log: log, Shipping: ships}
@@ -148,6 +151,7 @@ func setup(t *testing.T) *env {
 	ships.OnDelivered = programmes.RewardPromoters
 	pays.Hooks = map[string]payment.Hook{"ORDER": co.OnPayment, "MEMBERSHIP": mem.OnPayment, "RENEWAL": mem.OnPayment}
 	ord := &orders.Service{Pool: pool, Q: q, Payments: pays, Log: log}
+	ships.OnUndelivered = ord.OnUndelivered
 	ret := &returns.Service{Pool: pool, Q: q, Payments: pays, Log: log}
 	ships.Returns = ret.OnTracking
 	iss := &issues.Service{Pool: pool, Q: q, Log: log}
@@ -156,22 +160,24 @@ func setup(t *testing.T) *env {
 		Publish: func(ctx context.Context, account uuid.UUID, it notify.Item) error {
 			return rdb.Publish(ctx, notify.Channel(account), notify.MarshalItem(it)).Err()
 		}}
+	switches := &features.Service{Q: q}
 	srv := httptest.NewServer(server.New(server.Deps{
 		Log: log, Health: &health.Handler{}, AuthService: authSvc, Auth: auth.NewHandler(authSvc, nil, false),
 		Cart: &cart.Handler{Svc: &cart.Service{Pool: pool, Q: q}}, Product: &product.Handler{Svc: prods},
 		Payment: &payment.Handler{Svc: pays}, Checkout: &checkout.Handler{Svc: co}, Shipping: &shipping.Handler{Svc: ships}, Orders: &orders.Handler{Svc: ord}, Returns: &returns.Handler{Svc: ret}, Issues: &issues.Handler{Svc: iss}, Notify: &notify.Handler{Svc: note, Redis: rdb, StreamFor: 3 * time.Second},
-		M3: &m3http.Handler{Electrons: led, Membership: mem, Launches: lau, Redis: rdb},
-		M4: &m4http.Handler{Reviews: rev, Programmes: prog, Products: prods},
-		M5: &admin.Handler{Svc: &admin.Service{Pool: pool, Q: q, Box: box2, Log: log}},
+		Electrons: &electrons.Handler{Service: led}, Membership: &membership.Handler{Service: mem}, Launches: &launch.Handler{Service: lau, Redis: rdb},
+		Reviews: &reviews.Handler{Service: rev, Products: prods, Features: switches}, Programmes: &programmes.Handler{Service: prog, Features: switches}, Features: switches,
+		Admin: &admin.Handler{Svc: &admin.Service{Pool: pool, Q: q, Box: box2, Log: log}},
 	}))
 	t.Cleanup(srv.Close)
 	sim := simpay.New(simpay.Config{PublicURL: "http://shop.test", APIKey: "k", WebhookURL: srv.URL + "/api/v1/webhooks/payment",
 		WebhookSecret: secret, CaptureDelay: 5 * time.Millisecond, PendingDelay: time.Second, RetryBase: 5 * time.Millisecond, MaxAttempts: 5, Log: log})
 	simSrv := httptest.NewServer(sim.Handler())
 	t.Cleanup(simSrv.Close)
-	pays.Provider = provider.NewSim(simSrv.URL, "k", secret)
+	gate.Provider = provider.NewSim(simSrv.URL, "k", secret)
+	pays.Provider = gate
 	shipSim := simship.New(simship.Config{APIKey: "sk", WebhookURL: srv.URL + "/api/v1/webhooks/shipping", WebhookSecret: shipSecret,
-		Step: 10 * time.Millisecond, RetryBase: 5 * time.Millisecond, MaxAttempts: 5, Log: log})
+		Step: 10 * time.Millisecond, RetryBase: 5 * time.Millisecond, MaxAttempts: 10, Log: log})
 	shipSrv := httptest.NewServer(shipSim.Handler())
 	t.Cleanup(shipSrv.Close)
 	ships.Provider = shipprovider.NewSim(shipSrv.URL, "sk", shipSecret)
@@ -182,7 +188,7 @@ func setup(t *testing.T) *env {
 	paySrv := httptest.NewServer(paySim.Handler())
 	t.Cleanup(paySrv.Close)
 	prog.Payout = payoutprovider.NewSim(paySrv.URL, "pk", paySecret)
-	return &env{t: t, ctx: ctx, pool: pool, srv: srv, prods: prods, inbox: in, mr: mr, prog: prog, rev: rev, paysim: paySim,
+	return &env{t: t, ctx: ctx, pool: pool, srv: srv, prods: prods, inbox: in, mr: mr, prog: prog, rev: rev, paysim: paySim, pays: pays, gate: gate, auth: authSvc,
 		co: co, sim: sim, simURL: simSrv.URL, ship: ships, ships: shipSim, ord: ord, ret: ret, iss: iss, note: note, sent: sent, lau: lau, mem: mem, led: led, rdb: rdb}
 }
 
@@ -196,6 +202,13 @@ func (e *env) listed(store string, name string, price int64, stock int32) (uuid.
 	if _, err := e.pool.Exec(e.ctx, `INSERT INTO seller_profiles (account_id, legal_name, store_name) VALUES ($1, 'L', $2)`, seller, store); err != nil {
 		e.t.Fatal(err)
 	}
+	variant, prod := e.product(seller, name, price, stock)
+	return variant, prod, seller
+}
+
+// product adds a live product with one variant to a seller's store.
+func (e *env) product(seller uuid.UUID, name string, price int64, stock int32) (variant, id uuid.UUID) {
+	e.t.Helper()
 	var cat uuid.UUID
 	_ = e.pool.QueryRow(e.ctx, `SELECT id FROM categories WHERE slug = 'power-banks'`).Scan(&cat)
 	v, err := e.prods.Create(e.ctx, seller, product.CreateInput{CategoryID: cat, Name: name, Brand: "Volt"})
@@ -218,7 +231,7 @@ func (e *env) listed(store string, name string, price int64, stock int32) (uuid.
 	if v, err = e.prods.SetStatus(e.ctx, seller, v.ID, "ACTIVE"); err != nil {
 		e.t.Fatal(err)
 	}
-	return v.Variants[0].ID, v.ID, seller
+	return v.Variants[0].ID, v.ID
 }
 
 type client struct {

@@ -236,6 +236,12 @@ type VariantInput struct {
 
 var skuRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,39}$`)
 
+// A colour must not carry a storage size: the picker would offer it as a colour.
+var (
+	colourRE  = regexp.MustCompile(`(?i)^\s*colou?r\s*$`)
+	storageRE = regexp.MustCompile(`(?i)\b\d+\s*(GB|TB)\b`)
+)
+
 // SaveVariants replaces the variant set (with stock) in one transaction.
 func (s *Service) SaveVariants(ctx context.Context, sellerID, productID uuid.UUID, in []VariantInput) (View, error) {
 	if len(in) == 0 || len(in) > MaxVariants {
@@ -264,6 +270,9 @@ func (s *Service) SaveVariants(ctx context.Context, sellerID, productID uuid.UUI
 		for k, val := range v.Attrs {
 			if clean(k) == "" || len([]rune(k)) > 20 || clean(val) == "" || len([]rune(val)) > 40 {
 				return View{}, httpx.ErrValidation.WithDetail(row + "option names are up to 20 characters and values up to 40")
+			}
+			if colourRE.MatchString(k) && storageRE.MatchString(val) {
+				return View{}, httpx.ErrValidation.WithDetail(row + "put the storage size in its own option, for example Storage, not in the colour")
 			}
 		}
 	}

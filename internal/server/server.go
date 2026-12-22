@@ -13,10 +13,13 @@ import (
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/cart"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/catalogue"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/checkout"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/clienterrors"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/electrons"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/features"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/health"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/issues"
-	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/m3http"
-	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/m4http"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/launch"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/membership"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/notify"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/orders"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/payment"
@@ -25,7 +28,9 @@ import (
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/ratelimit"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/privacy"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/product"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/programmes"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/returns"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/reviews"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/search"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/seller"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/shipping"
@@ -56,10 +61,15 @@ type Deps struct {
 	Returns     *returns.Handler
 	Issues      *issues.Handler
 	Notify      *notify.Handler
-	M3          *m3http.Handler
-	M4          *m4http.Handler
-	M5          *admin.Handler
+	Electrons   *electrons.Handler
+	Membership  *membership.Handler
+	Launches    *launch.Handler
+	Reviews     *reviews.Handler
+	Programmes  *programmes.Handler
+	Features    *features.Service
+	Admin       *admin.Handler
 	Privacy     *privacy.Handler
+	WebErrors   *clienterrors.Handler
 }
 
 // New returns the root handler.
@@ -77,6 +87,9 @@ func New(d Deps) http.Handler {
 		}
 		api.Get("/healthz", d.Health.Healthz)
 		api.Get("/readyz", d.Health.Readyz)
+		if d.WebErrors != nil {
+			api.Post("/client-errors", d.WebErrors.Report) // no session, no CSRF: it only writes a log line
+		}
 		if d.Catalogue != nil {
 			d.Catalogue.Routes(api)
 		}
@@ -102,23 +115,32 @@ func New(d Deps) http.Handler {
 				d.PDP.ViewerRoutes(g)
 			})
 		}
-		if d.M3 != nil {
-			d.M3.PublicRoutes(api)
-			api.Group(func(g chi.Router) {
-				if d.AuthService != nil {
-					g.Use(auth.Authenticate(d.AuthService))
-				}
-				d.M3.ViewerRoutes(g)
-				if d.M4 != nil {
-					d.M4.ViewerRoutes(g)
-				}
-			})
+		if d.Launches != nil {
+			d.Launches.PublicRoutes(api)
 		}
-		if d.M4 != nil {
-			d.M4.PublicRoutes(api)
+		if d.Reviews != nil {
+			d.Reviews.PublicRoutes(api)
 		}
-		if d.M5 != nil {
-			d.M5.PublicRoutes(api)
+		if d.Programmes != nil {
+			d.Programmes.PublicRoutes(api)
+		}
+		// These read the session when there is one.
+		api.Group(func(g chi.Router) {
+			if d.AuthService != nil {
+				g.Use(auth.Authenticate(d.AuthService))
+			}
+			if d.Launches != nil {
+				d.Launches.ViewerRoutes(g)
+			}
+			if d.Programmes != nil {
+				d.Programmes.ViewerRoutes(g)
+			}
+			if d.Features != nil {
+				g.Get("/features", d.Features.List)
+			}
+		})
+		if d.Admin != nil {
+			d.Admin.PublicRoutes(api)
 		}
 		if d.Auth != nil {
 			api.Group(func(api chi.Router) {
@@ -151,14 +173,23 @@ func New(d Deps) http.Handler {
 				if d.Notify != nil {
 					d.Notify.Routes(api)
 				}
-				if d.M3 != nil {
-					d.M3.Routes(api)
+				if d.Electrons != nil {
+					d.Electrons.Routes(api)
 				}
-				if d.M4 != nil {
-					d.M4.Routes(api)
+				if d.Membership != nil {
+					d.Membership.Routes(api)
 				}
-				if d.M5 != nil {
-					d.M5.Routes(api)
+				if d.Launches != nil {
+					d.Launches.Routes(api)
+				}
+				if d.Reviews != nil {
+					d.Reviews.Routes(api)
+				}
+				if d.Programmes != nil {
+					d.Programmes.Routes(api)
+				}
+				if d.Admin != nil {
+					d.Admin.Routes(api)
 				}
 				if d.Privacy != nil {
 					d.Privacy.Routes(api)

@@ -42,3 +42,10 @@ FROM accounts a LEFT JOIN notification_prefs p ON p.account_id = a.id WHERE a.id
 -- name: SavePrefs :exec
 INSERT INTO notification_prefs (account_id, whatsapp, email, marketing) VALUES ($1, $2, $3, $4)
 ON CONFLICT (account_id) DO UPDATE SET whatsapp = EXCLUDED.whatsapp, email = EXCLUDED.email, marketing = EXCLUDED.marketing, updated_at = now();
+
+-- name: ClaimAlert :execrows
+-- One alert email per event (same table as webhook de-duplication).
+INSERT INTO webhook_events (provider, event_id, payload, processed_at) VALUES ($1, $2, '{}', now()) ON CONFLICT DO NOTHING;
+
+-- name: ReleaseAlert :exec
+DELETE FROM webhook_events WHERE provider = $1 AND event_id = $2;

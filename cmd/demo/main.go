@@ -16,6 +16,7 @@ import (
 	"image/png"
 	"math"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -32,8 +33,8 @@ import (
 const demoPhone = "+919999900099"
 
 type variant struct {
-	sku, colour string
-	mrp, price  int64 // rupees
+	sku, colour string // "Silver / 512 GB" is colour and storage
+	mrp, price  int64  // rupees
 	stock       int32
 }
 
@@ -56,7 +57,7 @@ var products = []demo{
 		[]variant{{"NOVALITE-4-64-BLU", "Ocean", 11999, 8999, 60}}},
 	{"smartphones", "phone", 210, "Zenith Pro (12 GB, 256 GB)", "Zenith", false, "A flagship with a 200 MP camera, 144 Hz LTPO display and 100 W charging that fills up in 20 minutes.", "1 year manufacturer warranty",
 		map[string]any{"os": "Android", "ram_gb": 12.0, "storage_gb": 256.0, "display_in": 6.78, "refresh_hz": "144", "main_camera_mp": 200.0, "battery_mah": 5100.0, "charging_w": 100.0, "has_5g": true, "sim": "Dual SIM + eSIM"},
-		[]variant{{"ZENPRO-12-256-SLV", "Silver", 69999, 59999, 12}, {"ZENPRO-12-512-SLV", "Silver 512 GB", 79999, 69999, 0}}},
+		[]variant{{"ZENPRO-12-256-SLV", "Silver / 256 GB", 69999, 59999, 12}, {"ZENPRO-12-512-SLV", "Silver / 512 GB", 79999, 69999, 0}}},
 	{"smartphones", "phone", 330, "Orbit Mini (6 GB, 128 GB)", "Orbit", false, "A compact 6.1-inch phone that fits in one hand, with stereo speakers and an IP68 rating.", "1 year manufacturer warranty",
 		map[string]any{"os": "Android", "ram_gb": 6.0, "storage_gb": 128.0, "display_in": 6.1, "refresh_hz": "120", "main_camera_mp": 50.0, "battery_mah": 4200.0, "charging_w": 33.0, "has_5g": true, "sim": "Dual SIM"},
 		[]variant{{"ORBITMINI-6-128-PNK", "Blush", 34999, 29999, 18}}},
@@ -246,7 +247,13 @@ func add(ctx context.Context, pool interface {
 	}
 	vars := make([]product.VariantInput, len(d.variants))
 	for i, x := range d.variants {
-		vars[i] = product.VariantInput{SKU: x.sku, Attrs: map[string]string{"Colour": x.colour}, MrpPaise: x.mrp * 100, PricePaise: x.price * 100, Stock: x.stock}
+		attrs := map[string]string{}
+		colour, storage, both := strings.Cut(x.colour, " / ")
+		attrs["Colour"] = colour
+		if both {
+			attrs["Storage"] = storage
+		}
+		vars[i] = product.VariantInput{SKU: x.sku, Attrs: attrs, MrpPaise: x.mrp * 100, PricePaise: x.price * 100, Stock: x.stock}
 	}
 	if _, err = svc.SaveVariants(ctx, seller, v.ID, vars); err != nil {
 		return err
