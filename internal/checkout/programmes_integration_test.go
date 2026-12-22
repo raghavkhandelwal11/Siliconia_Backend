@@ -392,3 +392,49 @@ func TestIssueReachesSupportAndNotificationChoices(t *testing.T) {
 		t.Fatalf("all read: %v", got)
 	}
 }
+
+func TestFeatureSwitches(t *testing.T) {
+	e := setup(t)
+	admin := e.adminClient()
+	b, _ := e.buyer("9876511111")
+	c := e.browser()
+	c.signIn("9876522221", "CREATOR")
+	id := one[uuid.UUID](e, `SELECT id FROM accounts WHERE role = 'CREATOR'`)
+	e.exec(`INSERT INTO config (key, value) VALUES ('features.creator_applications', '{"mode":"on"}'), ('features.recommendations', '{"mode":"on"}')`)
+	version := 1
+	set := func(value map[string]any, status int) {
+		t.Helper()
+		admin.want(status, "PUT", "/admin/config/features.creator_applications", map[string]any{"value": value, "version": version})
+		if status == 204 {
+			version++
+		}
+	}
+	on := func(c *client) bool {
+		t.Helper()
+		f, _ := c.want(200, "GET", "/features", nil)["features"].(map[string]any)
+		return f["creator_applications"] == true
+	}
+	apply := func(status int) {
+		t.Helper()
+		c.want(200, "PUT", "/creator/application", map[string]any{"niche": "Gadgets", "bio": "Honest reviews", "socials": []map[string]any{
+			{"platform": "YOUTUBE", "url": "https://youtube.com/@x", "followers": 5000}}})
+		c.want(status, "POST", "/creator/application/submit", map[string]bool{"acceptTerms": true})
+	}
+	set(map[string]any{"mode": "sometimes"}, 400)
+	if !on(c) || !on(e.browser()) {
+		t.Fatal("on for everyone, guests too")
+	}
+	set(map[string]any{"mode": "off"}, 204)
+	if on(c) {
+		t.Fatal("off")
+	}
+	apply(403)
+	set(map[string]any{"mode": "accounts", "accounts": []uuid.UUID{id}}, 204)
+	if !on(c) || on(b) || on(e.browser()) {
+		t.Fatal("on for the listed account only")
+	}
+	apply(200)
+	if n := one[int](e, `SELECT count(*) FROM config_history WHERE key = 'features.creator_applications'`); n < 2 {
+		t.Fatalf("%d changes in the history", n)
+	}
+}

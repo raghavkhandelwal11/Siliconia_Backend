@@ -22,6 +22,7 @@ import (
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/checkout"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/clienterrors"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/electrons"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/features"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/health"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/issues"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/launch"
@@ -153,9 +154,10 @@ func main() {
 		Issues:         &issues.Handler{Svc: &issues.Service{Pool: pool, Q: authSvc.Q, Log: log}},
 		Privacy: &privacy.Handler{SignOut: authHandler.ClearCookies,
 			Svc: &privacy.Service{Pool: pool, Box: authSvc.Box, Limiter: authSvc.Limiter, Messages: authSvc.Messages, Sessions: authSvc}},
-		Notify:         &notify.Handler{Svc: &notify.Service{Pool: pool, Q: authSvc.Q, Log: log}, Redis: rdb},
-		M3:             &m3http.Handler{Electrons: &electrons.Service{Pool: pool, Q: authSvc.Q}, Membership: members, Launches: launches, Redis: rdb},
-		M4:             &m4http.Handler{Reviews: &reviews.Service{Pool: pool, Q: authSvc.Q}, Programmes: prog, Products: products},
+		Notify: &notify.Handler{Svc: &notify.Service{Pool: pool, Q: authSvc.Q, Log: log}, Redis: rdb},
+		M3:     &m3http.Handler{Electrons: &electrons.Service{Pool: pool, Q: authSvc.Q}, Membership: members, Launches: launches, Redis: rdb},
+		M4: &m4http.Handler{Reviews: &reviews.Service{Pool: pool, Q: authSvc.Q}, Programmes: prog, Products: products,
+			Features: &features.Service{Q: authSvc.Q, TTL: 10 * time.Second}},
 		M5:             &admin.Handler{Svc: m5},
 		Orders:         &orders.Handler{Svc: orderSvc},
 		WebErrors:      &clienterrors.Handler{Log: log, Limiter: limiter},

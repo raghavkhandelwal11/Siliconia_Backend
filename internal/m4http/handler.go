@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/auth"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/features"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/httpx"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/whsig"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/product"
@@ -30,6 +31,7 @@ type Handler struct {
 	Reviews    *reviews.Service
 	Programmes *programmes.Service
 	Products   *product.Service
+	Features   *features.Service // nil: everything is on
 }
 
 // PublicRoutes need no session.
@@ -44,6 +46,9 @@ func (h *Handler) PublicRoutes(r chi.Router) {
 // ViewerRoutes read the session when present.
 func (h *Handler) ViewerRoutes(r chi.Router) {
 	r.Get("/products/{id}/creator-reviews", h.creatorReviews)
+	if h.Features != nil {
+		r.Get("/features", h.Features.List)
+	}
 }
 
 // Routes need a session and CSRF.
@@ -141,6 +146,16 @@ func reply(w http.ResponseWriter, r *http.Request, status int, v any, err error)
 }
 
 func items(v any) map[string]any { return map[string]any{"items": v} }
+
+// open answers 403 when a feature is switched off for the caller.
+func (h *Handler) open(w http.ResponseWriter, r *http.Request, key string) bool {
+	me := subject(r)
+	if h.Features.On(r.Context(), key, &me) {
+		return true
+	}
+	httpx.WriteError(w, r, features.ErrOff)
+	return false
+}
 
 // ---- Buyer reviews -----------------------------------------------------------------
 
@@ -269,7 +284,12 @@ func (h *Handler) boughtTogether(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) forYou(w http.ResponseWriter, r *http.Request) {
-	list, err := h.Reviews.ForYou(r.Context(), subject(r))
+	me := subject(r)
+	if !h.Features.On(r.Context(), features.Recommendations, &me) {
+		reply(w, r, http.StatusOK, items([]reviews.Card{}), nil)
+		return
+	}
+	list, err := h.Reviews.ForYou(r.Context(), me)
 	reply(w, r, http.StatusOK, items(list), err)
 }
 
@@ -292,7 +312,7 @@ func (h *Handler) submitCreator(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		AcceptTerms bool `json:"acceptTerms"`
 	}
-	if decode(w, r, &in) {
+	if decode(w, r, &in) && h.open(w, r, features.CreatorApplications) {
 		a, err := h.Programmes.SubmitCreator(r.Context(), subject(r), in.AcceptTerms)
 		reply(w, r, http.StatusOK, a, err)
 	}
@@ -477,7 +497,7 @@ func (h *Handler) pools(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) savePromoter(w http.ResponseWriter, r *http.Request) {
 	var in programmes.PromoterProfile
-	if decode(w, r, &in) {
+	if decode(w, r, &in) && h.open(w, r, features.PromoterApplications) {
 		reply(w, r, http.StatusNoContent, nil, h.Programmes.SavePromoter(r.Context(), subject(r), in))
 	}
 }

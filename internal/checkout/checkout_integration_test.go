@@ -32,6 +32,7 @@ import (
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/catalogue"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/checkout"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/electrons"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/features"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/health"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/issues"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/launch"
@@ -166,7 +167,7 @@ func setup(t *testing.T) *env {
 		Cart: &cart.Handler{Svc: &cart.Service{Pool: pool, Q: q}}, Product: &product.Handler{Svc: prods},
 		Payment: &payment.Handler{Svc: pays}, Checkout: &checkout.Handler{Svc: co}, Shipping: &shipping.Handler{Svc: ships}, Orders: &orders.Handler{Svc: ord}, Returns: &returns.Handler{Svc: ret}, Issues: &issues.Handler{Svc: iss}, Notify: &notify.Handler{Svc: note, Redis: rdb, StreamFor: 3 * time.Second},
 		M3: &m3http.Handler{Electrons: led, Membership: mem, Launches: lau, Redis: rdb},
-		M4: &m4http.Handler{Reviews: rev, Programmes: prog, Products: prods},
+		M4: &m4http.Handler{Reviews: rev, Programmes: prog, Products: prods, Features: &features.Service{Q: q}},
 		M5: &admin.Handler{Svc: &admin.Service{Pool: pool, Q: q, Box: box2, Log: log}},
 	}))
 	t.Cleanup(srv.Close)
