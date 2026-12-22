@@ -1090,6 +1090,10 @@ type RewardPool struct {
 	SettledAt *time.Time `json:"settledAt"`
 }
 
+type SearchWord struct {
+	Word string `json:"word"`
+}
+
 type SellerProfile struct {
 	AccountID            uuid.UUID  `json:"accountId"`
 	BusinessType         *string    `json:"businessType"`

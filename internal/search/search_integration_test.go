@@ -134,8 +134,11 @@ type result struct {
 		InStock     bool   `json:"inStock"`
 		CoverURL    string `json:"coverUrl"`
 	} `json:"items"`
-	Total  int64 `json:"total"`
-	Facets struct {
+	Total      int64  `json:"total"`
+	Page       int    `json:"page"`
+	NextCursor string `json:"nextCursor"`
+	DidYouMean string `json:"didYouMean"`
+	Facets     struct {
 		Categories []search.Count     `json:"categories"`
 		Brands     []search.Count     `json:"brands"`
 		Price      *[2]int64          `json:"price"`

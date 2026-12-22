@@ -1,9 +1,13 @@
 package search_test
 
 import (
+	"encoding/base64"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
+
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/search"
 )
 
 // Every kind of change that shows in a listing must reach the read model
@@ -82,5 +86,57 @@ func TestAppRoleRefreshesListings(t *testing.T) {
 	var id uuid.UUID
 	if err := tx.QueryRow(f.ctx, `SELECT product_id, price_paise FROM product_listings`).Scan(&id, &price); err != nil || price != 6999800 {
 		t.Fatalf("price %d %v", price, err)
+	}
+}
+
+// Walking a listing by cursor shows every product once, in the same order as
+// one long page, for every sort and with ties; bad cursors are refused.
+func TestCursorPaging(t *testing.T) {
+	f := setup(t)
+	s := f.seller("9855555555")
+	specs := map[string]any{"processor": "X1", "ram_gb": 16.0, "storage_gb": 512.0, "display_in": 14.0}
+	for i, n := range []string{"Aero Red", "Aero Blue", "Aero Green", "Aero Gold", "Aero Grey", "Aero Pink", "Aero"} {
+		f.add(s, item{"laptops", n, "Aero", false, specs, 5000000 + int64(i%3)*100, 3, true}) // three prices, so many ties
+	}
+	for _, sort := range search.Sorts {
+		for _, base := range []string{"sort=" + sort, "q=aero&brand=Aero&sort=" + sort} {
+			_, all := f.get(base + "&pageSize=48")
+			var walked []string
+			query, pages := base+"&pageSize=2", 0
+			for query != "" {
+				st, r := f.get(query)
+				if pages++; st != 200 || pages > 5 || r.Total != 7 || r.Page != pages {
+					t.Fatalf("%s page %d: %d %+v", base, pages, st, r)
+				}
+				if pages > 1 && len(r.Facets.Brands) != 0 {
+					t.Fatalf("%s: facets counted again on page %d", base, pages)
+				}
+				walked, query = append(walked, names(r)), ""
+				if r.NextCursor != "" {
+					query = base + "&pageSize=2&cursor=" + r.NextCursor
+				}
+			}
+			if got := strings.Join(walked, ","); got != names(all) || pages != 4 {
+				t.Errorf("%s: walked %d pages %s, want %s", base, pages, got, names(all))
+			}
+		}
+	}
+	_, first := f.get("sort=newest&pageSize=2")
+	forged := base64.RawURLEncoding.EncodeToString([]byte(`{"s":"newest","a":["'; DROP TABLE products","x"],"p":2,"t":7}`))
+	for name, q := range map[string]string{"garbage": "cursor=%25%25", "another sort": "sort=price_asc&cursor=" + first.NextCursor, "forged": "sort=newest&cursor=" + forged} {
+		if st, _ := f.get(q); st != 400 {
+			t.Errorf("%s cursor: %d", name, st)
+		}
+	}
+}
+
+func TestDidYouMean(t *testing.T) {
+	f := setup(t)
+	s := f.seller("9866666666")
+	f.add(s, item{"laptops", "Aero Thinbook 14", "Aero", false, map[string]any{"processor": "X1", "ram_gb": 16.0, "storage_gb": 512.0, "display_in": 14.0}, 6999900, 3, true})
+	for q, want := range map[string]string{"lptop": "laptops", "Areo+thnibook": "aero thinbook", "laptop": "", "zzzzqqq": "", "aero": ""} {
+		if _, r := f.get("q=" + q); r.DidYouMean != want {
+			t.Errorf("%s: suggested %q, want %q (%d found)", q, r.DidYouMean, want, r.Total)
+		}
 	}
 }
