@@ -46,8 +46,7 @@ func (s *seen) first(key string, now time.Time) bool {
 func withSentry(h slog.Handler, dsn, service, mode, version string, transport sentry.Transport) (slog.Handler, error) {
 	client, err := sentry.NewClient(sentry.ClientOptions{
 		Dsn: dsn, Environment: mode, Release: version, ServerName: service, Transport: transport,
-		// Only what we choose to send: no request bodies, cookies or addresses.
-		SendDefaultPII: false,
+		// Requests are never attached, so no bodies, cookies or addresses are sent.
 	})
 	if err != nil {
 		return nil, fmt.Errorf("sentry: %w", err)
