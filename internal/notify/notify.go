@@ -47,6 +47,10 @@ type Service struct {
 	Publish   Publisher
 	PublicURL string // for links in email
 	Log       *slog.Logger
+	// Alerts sends incidents to AlertTo by real email, whatever customers'
+	// messages use (T10.3). Off when nil.
+	Alerts  messaging.Messenger
+	AlertTo string
 }
 
 // Handle routes one outbox event. eventID makes delivery idempotent.
@@ -56,6 +60,9 @@ func (s *Service) Handle(ctx context.Context, topic, eventID string, payload []b
 		return err
 	}
 	var failed []error
+	if err := s.alert(ctx, topic, eventID, payload); err != nil {
+		failed = append(failed, err)
+	}
 	for _, n := range notices {
 		if err := s.deliver(ctx, eventID, n); err != nil {
 			failed = append(failed, err)

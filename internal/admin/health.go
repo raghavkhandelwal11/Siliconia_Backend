@@ -112,8 +112,7 @@ func (s *Service) Record(ctx context.Context, check string, ok bool, latency int
 			return err
 		}
 		if ok {
-			_, err := q.ResolveIncident(ctx, check)
-			return err
+			return resolveIncident(ctx, tx, q, check)
 		}
 		recent, err := q.RecentRuns(ctx, check)
 		if err != nil {
@@ -135,6 +134,15 @@ func (s *Service) openIncident(ctx context.Context, tx pgx.Tx, q *store.Queries,
 	return err
 }
 
+func resolveIncident(ctx context.Context, tx pgx.Tx, q *store.Queries, check string) error {
+	n, err := q.ResolveIncident(ctx, check)
+	if err != nil || n == 0 {
+		return err
+	}
+	_, err = outbox.Add(ctx, tx, "health.incident_resolved", check, map[string]any{"check": check})
+	return err
+}
+
 // CheckRefunds alerts admins while any refund is stuck: three failed
 // attempts, or refused by the bank (runs with the refund retry job).
 func (s *Service) CheckRefunds(ctx context.Context) (int, error) {
@@ -145,8 +153,7 @@ func (s *Service) CheckRefunds(ctx context.Context) (int, error) {
 	err = db.InTx(ctx, s.Pool, func(tx pgx.Tx) error {
 		q := s.Q.WithTx(tx)
 		if len(stuck) == 0 {
-			_, err := q.ResolveIncident(ctx, "refunds")
-			return err
+			return resolveIncident(ctx, tx, q, "refunds")
 		}
 		msg := fmt.Sprintf("%d refund(s) not paid, first %s: %d paise, status %s", len(stuck), stuck[0].Ref, stuck[0].AmountPaise, stuck[0].Status)
 		return s.openIncident(ctx, tx, q, "refunds", &msg)
@@ -164,8 +171,7 @@ func (s *Service) CheckLedger(ctx context.Context) (int, error) {
 	err = db.InTx(ctx, s.Pool, func(tx pgx.Tx) error {
 		q := s.Q.WithTx(tx)
 		if len(bad) == 0 {
-			_, err := q.ResolveIncident(ctx, "ledger-invariant")
-			return err
+			return resolveIncident(ctx, tx, q, "ledger-invariant")
 		}
 		msg := fmt.Sprintf("%d account(s) differ, first %s: ledger %d vs lots %d", len(bad), bad[0].AccountID, bad[0].Ledger, bad[0].Available)
 		return s.openIncident(ctx, tx, q, "ledger-invariant", &msg)

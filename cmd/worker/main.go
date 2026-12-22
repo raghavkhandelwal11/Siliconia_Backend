@@ -110,6 +110,14 @@ func main() {
 		Publish: func(ctx context.Context, account uuid.UUID, it notify.Item) error {
 			return rdb.Publish(ctx, notify.Channel(account), notify.MarshalItem(it)).Err()
 		}}
+	if cfg.AlertEmail != "" {
+		alerts, err := messaging.NewBrevo(messaging.BrevoConfig{APIKey: cfg.BrevoAPIKey, From: cfg.EmailFrom, FromName: cfg.EmailFromName})
+		if err != nil { // a missing key must not stop the worker
+			log.Warn("incident emails are off: ALERT_EMAIL also needs BREVO_API_KEY and EMAIL_FROM")
+		} else {
+			notifier.Alerts, notifier.AlertTo = alerts, cfg.AlertEmail
+		}
+	}
 	mux.HandleFunc("event:", func(ctx context.Context, t *asynq.Task) error {
 		id, _ := asynq.GetTaskID(ctx)
 		return notifier.Handle(ctx, strings.TrimPrefix(t.Type(), "event:"), id, t.Payload())

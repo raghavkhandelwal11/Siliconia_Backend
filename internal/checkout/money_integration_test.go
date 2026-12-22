@@ -15,6 +15,7 @@ import (
 
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/orders"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/whsig"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/provider/messaging"
 	provider "github.com/raghavkhandelwal11/Siliconia_Backend/internal/provider/payment"
 	simship "github.com/raghavkhandelwal11/Siliconia_Backend/internal/sim/ship"
 )
@@ -278,6 +279,22 @@ func TestRefundWaitsOutAGatewayOutage(t *testing.T) {
 	}
 	if n, _ := admin.CheckRefunds(e.ctx); n != 0 || one[int](e, `SELECT count(*) FROM incidents WHERE resolved_at IS NULL`) != 0 {
 		t.Fatal("the incident closes itself")
+	}
+
+	// A person is told by real email: once when it opens and once when it is over (T10.3).
+	mail := &recorder{fail: map[messaging.Channel]bool{messaging.Email: true}}
+	e.note.Alerts, e.note.AlertTo = mail, "ops@example.test"
+	if err := e.drain(); err == nil {
+		t.Fatal("a failed alert must be retried")
+	}
+	mail.fail = nil
+	for range 2 {
+		if err := e.drain(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(mail.msgs) != 2 || !strings.Contains(mail.msgs[0].Subject, "Problem: refunds") || !strings.Contains(mail.msgs[1].Subject, "Recovered: refunds") {
+		t.Fatalf("alert emails: %+v", mail.msgs)
 	}
 }
 

@@ -45,6 +45,7 @@ type Config struct {
 	BrevoAPIKey      string
 	EmailFrom        string
 	EmailFromName    string
+	AlertEmail       string // ALERT_EMAIL: incidents also go here by real email (T10.3)
 	SimNotifyURL     string
 	ProviderKYC      string
 	SimKYCURL        string
@@ -114,6 +115,7 @@ func Load() (Config, error) {
 		BrevoAPIKey:             os.Getenv("BREVO_API_KEY"),
 		EmailFrom:               os.Getenv("EMAIL_FROM"),
 		EmailFromName:           env("EMAIL_FROM_NAME", "Siliconics"),
+		AlertEmail:              os.Getenv("ALERT_EMAIL"),
 		SimNotifyURL:            env("SIM_NOTIFY_URL", "http://localhost:9005"),
 		ProviderKYC:             env("PROVIDER_KYC", "sim"),
 		SimKYCURL:               env("SIM_KYC_URL", "http://localhost:9004"),

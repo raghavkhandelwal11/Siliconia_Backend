@@ -13,6 +13,7 @@ import (
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/cart"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/catalogue"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/checkout"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/clienterrors"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/health"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/issues"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/m3http"
@@ -60,6 +61,7 @@ type Deps struct {
 	M4          *m4http.Handler
 	M5          *admin.Handler
 	Privacy     *privacy.Handler
+	WebErrors   *clienterrors.Handler
 }
 
 // New returns the root handler.
@@ -77,6 +79,9 @@ func New(d Deps) http.Handler {
 		}
 		api.Get("/healthz", d.Health.Healthz)
 		api.Get("/readyz", d.Health.Readyz)
+		if d.WebErrors != nil {
+			api.Post("/client-errors", d.WebErrors.Report) // no session, no CSRF: it only writes a log line
+		}
 		if d.Catalogue != nil {
 			d.Catalogue.Routes(api)
 		}
