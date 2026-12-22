@@ -134,7 +134,7 @@ func TestDidYouMean(t *testing.T) {
 	f := setup(t)
 	s := f.seller("9866666666")
 	f.add(s, item{"laptops", "Aero Thinbook 14", "Aero", false, map[string]any{"processor": "X1", "ram_gb": 16.0, "storage_gb": 512.0, "display_in": 14.0}, 6999900, 3, true})
-	for q, want := range map[string]string{"lptop": "laptops", "Areo+thnibook": "aero thinbook", "laptop": "", "zzzzqqq": "", "aero": ""} {
+	for q, want := range map[string]string{"lptop": "laptops", "Areo+thnibook": "aero thinbook", "laptop": "", "haptosp": "", "zzzzqqq": "", "aero": ""} {
 		if _, r := f.get("q=" + q); r.DidYouMean != want {
 			t.Errorf("%s: suggested %q, want %q (%d found)", q, r.DidYouMean, want, r.Total)
 		}

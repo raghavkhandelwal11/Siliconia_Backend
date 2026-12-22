@@ -34,7 +34,10 @@ func (s *Service) didYouMean(ctx context.Context, q string) (string, error) {
 			return "", err
 		}
 		d := editDistance(typed, known)
-		if b, ok := best[typed]; !ok || d < b.distance || d == b.distance && known[0] == typed[0] && b.word[0] != typed[0] {
+		if d == 2 && []rune(typed)[0] != []rune(known)[0] {
+			continue // people rarely miss the first letter: "samsng" is not "gaming"
+		}
+		if b, ok := best[typed]; !ok || d < b.distance {
 			best[typed] = match{known, d}
 		}
 	}
