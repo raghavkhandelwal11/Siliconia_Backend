@@ -102,6 +102,7 @@ type env struct {
 	paysim *simpayout.Sim
 	pays   *payment.Service
 	gate   *gateway
+	auth   *auth.Service
 }
 
 func setup(t *testing.T) *env {
@@ -187,7 +188,7 @@ func setup(t *testing.T) *env {
 	paySrv := httptest.NewServer(paySim.Handler())
 	t.Cleanup(paySrv.Close)
 	prog.Payout = payoutprovider.NewSim(paySrv.URL, "pk", paySecret)
-	return &env{t: t, ctx: ctx, pool: pool, srv: srv, prods: prods, inbox: in, mr: mr, prog: prog, rev: rev, paysim: paySim, pays: pays, gate: gate,
+	return &env{t: t, ctx: ctx, pool: pool, srv: srv, prods: prods, inbox: in, mr: mr, prog: prog, rev: rev, paysim: paySim, pays: pays, gate: gate, auth: authSvc,
 		co: co, sim: sim, simURL: simSrv.URL, ship: ships, ships: shipSim, ord: ord, ret: ret, iss: iss, note: note, sent: sent, lau: lau, mem: mem, led: led, rdb: rdb}
 }
 
