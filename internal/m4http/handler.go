@@ -274,10 +274,13 @@ func (h *Handler) boughtTogether(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	list, err := h.Reviews.BoughtTogether(r.Context(), id)
-	if err != nil {
-		httpx.WriteError(w, r, err)
-		return
+	list := []reviews.Card{}
+	if h.Features.On(r.Context(), features.Recommendations, nil) { // a shared copy: only when on for everyone
+		var err error
+		if list, err = h.Reviews.BoughtTogether(r.Context(), id); err != nil {
+			httpx.WriteError(w, r, err)
+			return
+		}
 	}
 	httpx.Public(w, 5*time.Minute, 30*time.Minute)
 	httpx.WriteJSON(w, http.StatusOK, items(list))
