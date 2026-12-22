@@ -1,36 +1,78 @@
-# Deploys to the Oracle Cloud VM after CI passes on main (T6.1). The VM runs
-# deploy/vm/deploy.sh, which rolls back by itself if the new version is not
-# healthy. Off until the repository variable DEPLOY_ENABLED is "true" and the
-# secrets VM_HOST, VM_USER and VM_SSH_KEY exist.
+# Deploys the image that `images` published (T10.4):
+#   staging      every merge to main            (repository variable STAGING_ENABLED=true)
+#   production   a release tag v*, or a version  (repository variable DEPLOY_ENABLED=true)
+#                chosen by hand; an older version goes back to it
+# deploy/vm/deploy.sh runs on the server and rolls back by itself when the new
+# version is not healthy. Each GitHub environment (staging, production) holds
+# its own secrets VM_HOST, VM_USER, VM_SSH_KEY and VM_KNOWN_HOSTS; make them
+# with deploy/vm/ci-key.sh.
 name: deploy
 
 on:
   workflow_run:
-    workflows: [images] # the lite server pulls the image this workflow publishes
+    workflows: [images]
     types: [completed]
     branches: [main]
+  push:
+    tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      version:
+        description: Release tag (or commit on main) for production, for example v1.4.0
+        required: true
 
 permissions:
   contents: read
-
-concurrency:
-  group: deploy-vm
-  cancel-in-progress: false
+  packages: read
 
 jobs:
-  deploy:
-    if: vars.DEPLOY_ENABLED == 'true' && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
+  staging:
+    if: vars.STAGING_ENABLED == 'true' && github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    environment: staging
+    concurrency: { group: deploy-staging, cancel-in-progress: false }
     steps:
-      - name: Deploy over SSH
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Deploy
         env:
           VM_HOST: ${{ secrets.VM_HOST }}
           VM_USER: ${{ secrets.VM_USER }}
           VM_SSH_KEY: ${{ secrets.VM_SSH_KEY }}
+          VM_KNOWN_HOSTS: ${{ secrets.VM_KNOWN_HOSTS }}
+          VERSION: ${{ github.event.workflow_run.head_sha }}
+        run: bash scripts/remote-deploy.sh "$VERSION"
+
+  production:
+    if: vars.DEPLOY_ENABLED == 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: production
+    concurrency: { group: deploy-production, cancel-in-progress: false }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0 }
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: The version is on main and its image exists
+        env:
+          VERSION: ${{ inputs.version || github.ref_name }}
         run: |
-          install -m 700 -d ~/.ssh
-          printf '%s\n' "$VM_SSH_KEY" > ~/.ssh/vm && chmod 600 ~/.ssh/vm
-          ssh-keyscan -H "$VM_HOST" >> ~/.ssh/known_hosts 2>/dev/null
-          ssh -i ~/.ssh/vm "$VM_USER@$VM_HOST" 'bash /opt/siliconics/siliconia_backend/deploy/vm/deploy.sh'
+          sha=$(git rev-parse --verify "$VERSION^{commit}")
+          git merge-base --is-ancestor "$sha" origin/main || { echo "::error::$VERSION is not on main"; exit 1; }
+          for _ in $(seq 1 60); do # a tag pushed right after a merge waits for its image
+            docker manifest inspect "ghcr.io/raghavkhandelwal11/siliconia-backend:$sha" >/dev/null 2>&1 && exit 0
+            sleep 20
+          done
+          echo "::error::no image for $sha"; exit 1
+      - name: Deploy
+        env:
+          VM_HOST: ${{ secrets.VM_HOST }}
+          VM_USER: ${{ secrets.VM_USER }}
+          VM_SSH_KEY: ${{ secrets.VM_SSH_KEY }}
+          VM_KNOWN_HOSTS: ${{ secrets.VM_KNOWN_HOSTS }}
+          VERSION: ${{ inputs.version || github.ref_name }}
+        run: bash scripts/remote-deploy.sh "$VERSION"
