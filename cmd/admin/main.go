@@ -25,6 +25,9 @@ import (
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/crypto"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/db"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/keyrotate"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/logx"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/storage"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/product"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/store"
 )
 
@@ -32,7 +35,8 @@ const usage = `usage:
   admin create --phone <10-digit mobile> --name <name>
   admin setup-code --phone <10-digit mobile>
   admin key-fingerprint             fingerprint of ENCRYPTION_MASTER_KEY, to check the escrow copy
-  admin rotate-key [--dry-run]      re-encrypt all values under ENCRYPTION_MASTER_KEY`
+  admin rotate-key [--dry-run]      re-encrypt all values under ENCRYPTION_MASTER_KEY
+  admin resize-images               make the missing smaller copies of product and review photos`
 
 func main() {
 	if len(os.Args) < 2 {
@@ -43,6 +47,9 @@ func main() {
 	case "create", "setup-code":
 	case "key-fingerprint", "rotate-key":
 		keys(os.Args[1], os.Args[2:])
+		return
+	case "resize-images":
+		resizeImages()
 		return
 	default:
 		fmt.Fprintln(os.Stderr, usage)
@@ -143,6 +150,37 @@ func keys(cmd string, args []string) {
 		fail(fmt.Errorf("%d values changed during the run; run rotate-key again", left))
 	default:
 		fmt.Println("all values are under the current key; ENCRYPTION_PREVIOUS_KEYS can be removed after a backup is taken")
+	}
+}
+
+// resizeImages runs once after T9.4 is deployed, and after restoring files.
+func resizeImages() {
+	cfg, err := config.Load()
+	if err != nil {
+		fail(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Hour)
+	defer cancel()
+	pool, err := db.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		fail(err)
+	}
+	defer pool.Close()
+	files, err := storage.Open(ctx, storage.Options{Driver: cfg.StorageDriver, Dir: cfg.StorageDir, S3: storage.S3Config{
+		Endpoint: cfg.StorageEndpoint, AccessKey: cfg.StorageAccessKey, SecretKey: cfg.StorageSecretKey,
+		Bucket: cfg.StorageBucketMedia, Region: cfg.StorageRegion, UseSSL: cfg.StorageUseSSL,
+	}})
+	if err != nil {
+		fail(err)
+	}
+	svc := &product.Service{Pool: pool, Q: store.New(pool), Store: files, Log: logx.New("admin")}
+	done, failed, err := svc.BackfillSizes(ctx)
+	fmt.Printf("resized %d images, %d failed\n", done, failed)
+	if err == nil && failed > 0 {
+		err = errors.New("some images could not be resized; see the warnings above")
+	}
+	if err != nil {
+		fail(err)
 	}
 }
 
