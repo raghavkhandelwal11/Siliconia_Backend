@@ -68,6 +68,13 @@ func (s *Service) storeImage(ctx context.Context, owner uuid.UUID, purpose, pref
 		_ = s.Store.Delete(ctx, key)
 		return UploadView{}, err
 	}
+	// Without its smaller copies a photo still shows, only larger, so a failure
+	// here does not fail the upload; BackfillSizes makes them later.
+	if !s.NoSizes {
+		if err := storeSizes(ctx, s.Store, key, img.Data); err != nil {
+			s.Log.Error("image sizes", "key", key, "err", err)
+		}
+	}
 	return UploadView{ID: up.ID, URL: MediaURL(key), Width: up.Width, Height: up.Height}, nil
 }
 
@@ -78,7 +85,16 @@ func (s *Service) ServeMedia(w http.ResponseWriter, r *http.Request, key string)
 		httpx.WriteError(w, r, httpx.ErrNotFound)
 		return
 	}
+	cache := "public, max-age=31536000, immutable"
 	obj, err := s.Store.Get(r.Context(), key)
+	if errors.Is(err, storage.ErrNotFound) {
+		// A smaller copy that was not made yet: send the original, and only
+		// for a short time, so the copy is used once it exists.
+		if original, ok := imaging.OriginalKey(key); ok {
+			cache = "public, max-age=300"
+			obj, err = s.Store.Get(r.Context(), original)
+		}
+	}
 	if errors.Is(err, storage.ErrNotFound) {
 		httpx.WriteError(w, r, httpx.ErrNotFound)
 		return
@@ -91,7 +107,7 @@ func (s *Service) ServeMedia(w http.ResponseWriter, r *http.Request, key string)
 	defer obj.Body.Close()
 	w.Header().Set("Content-Type", obj.ContentType)
 	w.Header().Set("Content-Length", strconv.FormatInt(obj.Size, 10))
-	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+	w.Header().Set("Cache-Control", cache)
 	_, _ = io.Copy(w, obj.Body)
 }
 

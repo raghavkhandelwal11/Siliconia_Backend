@@ -98,7 +98,7 @@ func main() {
 		log.Error("storage", "err", err)
 		os.Exit(1)
 	}
-	searchSvc := &search.Service{Pool: pool, Q: authSvc.Q}
+	searchSvc := &search.Service{Pool: pool, Q: authSvc.Q, Cache: search.NewCache(30*time.Second, 300)}
 	carts := &cart.Service{Pool: pool, Q: authSvc.Q}
 	if cfg.ProviderPayment != "sim" {
 		log.Error("payment", "err", "only PROVIDER_PAYMENT=sim exists in this build (paid gateways: paid-later/)")

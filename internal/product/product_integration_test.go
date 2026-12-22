@@ -58,6 +58,7 @@ type env struct {
 	t     *testing.T
 	srv   *httptest.Server
 	pool  *pgxpool.Pool
+	svc   *product.Service
 	inbox *inbox
 	mr    *miniredis.Miniredis
 }
@@ -97,7 +98,7 @@ func setup(t *testing.T) *env {
 		Product: &product.Handler{Svc: products},
 	}))
 	t.Cleanup(srv.Close)
-	return &env{t: t, srv: srv, pool: pool, inbox: in, mr: mr}
+	return &env{t: t, srv: srv, pool: pool, svc: products, inbox: in, mr: mr}
 }
 
 type client struct {
@@ -278,6 +279,33 @@ func TestProductLifecycle(t *testing.T) {
 		t.Fatalf("media: %v %v", res, err)
 	}
 	res.Body.Close()
+
+	// Smaller WebP copies are made at upload. A missing one is served as the
+	// original for a few minutes, until the backfill makes it (T9.4).
+	small := strings.Replace(img["url"].(string), ".jpg", "-480.webp", 1)
+	media := func(want, cache string) {
+		t.Helper()
+		res, err := http.Get(e.srv.URL + small)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		if res.StatusCode != 200 || res.Header.Get("Content-Type") != want || !strings.Contains(res.Header.Get("Cache-Control"), cache) {
+			t.Fatalf("small copy: %d %v", res.StatusCode, res.Header)
+		}
+	}
+	media("image/webp", "immutable")
+	key := strings.TrimPrefix(small, "/api/v1/media/")
+	if err := e.svc.Store.Delete(context.Background(), key); err != nil {
+		t.Fatal(err)
+	}
+	media("image/jpeg", "max-age=300")
+	for _, want := range []int{1, 0} { // the second run finds nothing to do
+		if done, failed, err := e.svc.BackfillSizes(context.Background()); done != want || failed != 0 || err != nil {
+			t.Fatalf("backfill: %d done, %d failed, %v", done, failed, err)
+		}
+	}
+	media("image/webp", "immutable")
 
 	p = s.must("POST", "/seller/products/"+id+"/status", map[string]string{"status": "ACTIVE"}, 200)
 	if p["status"] != "ACTIVE" || p["publishedAt"] == nil {

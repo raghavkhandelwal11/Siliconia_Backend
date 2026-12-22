@@ -38,6 +38,7 @@ type Params struct {
 	Sort         string
 	Page         int
 	PageSize     int
+	Cursor       string              // from nextCursor; replaces Page
 	Specs        map[string][]string // spec.<key>=a,b (choices) or true/false
 	SpecRanges   map[string][2]*float64
 	unknownSpecs []string
@@ -96,6 +97,9 @@ func ParseParams(v url.Values) (Params, error) {
 		if p.PageSize, err = strconv.Atoi(s); err != nil || p.PageSize < 1 || p.PageSize > MaxPageSize {
 			return p, fmt.Errorf("pageSize is between 1 and %d", MaxPageSize)
 		}
+	}
+	if p.Cursor = v.Get("cursor"); len(p.Cursor) > 1000 {
+		return p, errCursor
 	}
 	for k, vals := range v {
 		key, ok := strings.CutPrefix(k, SpecPrefix)

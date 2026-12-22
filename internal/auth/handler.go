@@ -138,6 +138,7 @@ func (h *Handler) verifyOTP(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) refresh(w http.ResponseWriter, r *http.Request) {
 	ck, err := r.Cookie(CookieRefresh)
 	if err != nil || ck.Value == "" {
+		h.Cookies.guest(w)
 		httpx.WriteError(w, r, ErrSessionExpired)
 		return
 	}

@@ -56,6 +56,9 @@ type Service struct {
 	Store   storage.Store
 	Limiter *ratelimit.Limiter
 	Log     *slog.Logger
+	// NoSizes skips the smaller photo copies. For tests about other things: the
+	// encoder is about 30 times slower under the race detector.
+	NoSizes bool
 }
 
 // requireSeller lets only approved sellers manage products.
