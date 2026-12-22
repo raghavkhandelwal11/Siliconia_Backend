@@ -324,7 +324,7 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	w.Header().Set("Cache-Control", "public, max-age=60, stale-while-revalidate=300")
+	httpx.Public(w, time.Minute, 5*time.Minute)
 	httpx.WriteJSON(w, http.StatusOK, p)
 }
 
@@ -358,6 +358,6 @@ func (h *Handler) similar(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	w.Header().Set("Cache-Control", "public, max-age=300")
+	httpx.Public(w, 5*time.Minute, 30*time.Minute)
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
 }

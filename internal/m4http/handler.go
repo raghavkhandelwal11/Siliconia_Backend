@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -179,7 +180,7 @@ func (h *Handler) listReviews(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	w.Header().Set("Cache-Control", "public, max-age=30")
+	httpx.Public(w, 30*time.Second, 2*time.Minute)
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"items": list, "summary": sum})
 }
 
@@ -249,7 +250,7 @@ func (h *Handler) week(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	w.Header().Set("Cache-Control", "public, max-age=300")
+	httpx.Public(w, 5*time.Minute, 30*time.Minute)
 	httpx.WriteJSON(w, http.StatusOK, items(list))
 }
 
@@ -263,7 +264,7 @@ func (h *Handler) boughtTogether(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	w.Header().Set("Cache-Control", "public, max-age=300")
+	httpx.Public(w, 5*time.Minute, 30*time.Minute)
 	httpx.WriteJSON(w, http.StatusOK, items(list))
 }
 
@@ -536,7 +537,7 @@ func (h *Handler) promoters(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	w.Header().Set("Cache-Control", "public, max-age=60")
+	httpx.Public(w, time.Minute, 5*time.Minute)
 	httpx.WriteJSON(w, http.StatusOK, items(list))
 }
 

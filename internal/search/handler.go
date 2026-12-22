@@ -3,6 +3,7 @@ package search
 import (
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -29,7 +30,7 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	w.Header().Set("Cache-Control", "public, max-age=30")
+	httpx.Public(w, 30*time.Second, 2*time.Minute)
 	httpx.WriteJSON(w, http.StatusOK, res)
 }
 
@@ -44,6 +45,6 @@ func (h *Handler) suggest(w http.ResponseWriter, r *http.Request) {
 		httpx.WriteError(w, r, err)
 		return
 	}
-	w.Header().Set("Cache-Control", "public, max-age=60")
+	httpx.Public(w, time.Minute, 5*time.Minute)
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"suggestions": s})
 }
