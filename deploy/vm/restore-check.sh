@@ -40,7 +40,9 @@ latest=$(ls -1t "$DIR"/siliconics-*.sql.gz 2>/dev/null | head -1)
 if [ -z "$latest" ]; then record false 0 "No backup file found in $DIR"; exit 1; fi
 
 # Prefer the off-site copy: download and decrypt the newest nightly dump.
-offsite_problem="" offsite_file=""
+# "dated" is the name that carries the dump's time; the download has none.
+offsite_problem="" offsite_file="" dated="$latest"
+trap 'rm -f "$DIR/restore-check.offsite.sql.gz"' EXIT # never leave a decrypted copy
 key=$(offsite latest daily 2>/dev/null); rc=$?
 if [ "$rc" = 3 ]; then
   offsite_problem="Off-site backup is not set up (OFFSITE_S3_* in .env): a lost server loses everything"
@@ -54,13 +56,13 @@ else
     if [ -z "$fkey" ] || [ "$(age_from_name "$fkey")" -gt 1 ]; then
       offsite_problem="${offsite_problem:+$offsite_problem; }No off-site 15-minute copy from the last hour"
     fi
-    latest="$offsite_file"
+    latest="$offsite_file" dated="$key"
   else
     offsite_problem="Could not download or decrypt the off-site copy $key"
     rm -f "$offsite_file"; offsite_file=""
   fi
 fi
-age_h=$(age_from_name "$latest")
+age_h=$(age_from_name "$dated")
 if [ "$age_h" -gt 26 ]; then record false 0 "Newest backup is ${age_h} hours old: the nightly backup is not running"; exit 1; fi
 
 q siliconia "DROP DATABASE IF EXISTS restore_check" && q siliconia "CREATE DATABASE restore_check" || { record false 0 "Could not create the scratch database"; exit 1; }
