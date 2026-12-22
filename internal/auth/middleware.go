@@ -19,8 +19,11 @@ const (
 	CookieRefresh = "sx_rt"
 	CookieCSRF    = "sx_csrf"
 	CookieDevice  = "sx_dev" // guest cart (LLD 7.3)
-	HeaderCSRF    = "X-CSRF-Token"
-	refreshPath   = "/api/v1/auth"
+	// CookieGuest tells the web app that this browser has no session, so its
+	// pages need not ask on every visit (T9.3). It grants nothing.
+	CookieGuest = "sx_guest"
+	HeaderCSRF  = "X-CSRF-Token"
+	refreshPath = "/api/v1/auth"
 )
 
 type ctxKey int
@@ -188,6 +191,7 @@ func (cw cookieWriter) set(w http.ResponseWriter, t Tokens) {
 		Name: CookieAccess, Value: t.Access, Path: "/", HttpOnly: true, Secure: cw.secure,
 		SameSite: http.SameSiteLaxMode, Expires: time.Unix(t.AccessClaims.ExpiresAt, 0), MaxAge: int(AccessTTL.Seconds()),
 	})
+	http.SetCookie(w, &http.Cookie{Name: CookieGuest, Value: "", Path: "/", MaxAge: -1, Secure: cw.secure, SameSite: http.SameSiteLaxMode})
 	if t.Refresh != "" {
 		http.SetCookie(w, &http.Cookie{
 			Name: CookieRefresh, Value: t.Refresh, Path: refreshPath, HttpOnly: true, Secure: cw.secure,
@@ -198,6 +202,13 @@ func (cw cookieWriter) set(w http.ResponseWriter, t Tokens) {
 			SameSite: http.SameSiteLaxMode, MaxAge: int(RefreshTTL.Seconds()),
 		})
 	}
+}
+
+// guest marks a browser that sent no refresh cookie. A refused refresh is not
+// marked: another tab may just have renewed the session.
+func (cw cookieWriter) guest(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{Name: CookieGuest, Value: "1", Path: "/", Secure: cw.secure,
+		SameSite: http.SameSiteLaxMode, MaxAge: int(RefreshTTL.Seconds())})
 }
 
 // clear signs the browser out. The CSRF token is replaced rather than deleted:

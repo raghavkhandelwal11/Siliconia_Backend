@@ -269,6 +269,26 @@ func TestRefreshRotatesAndReuseRevokesFamily(t *testing.T) {
 	}
 }
 
+// The web app skips session calls for browsers marked as guests, so the mark
+// must appear only when there is no session and go away at sign-in (T9.3).
+func TestGuestMark(t *testing.T) {
+	e := setup(t)
+	b := e.browser()
+	if st, _ := b.do("POST", "/auth/refresh", nil, true); st != 401 || b.cookie(auth.CookieGuest, "/") != "1" {
+		t.Fatalf("no session: %d, mark %q", st, b.cookie(auth.CookieGuest, "/"))
+	}
+	b.signIn("9000000033", "BUYER")
+	if got := b.cookie(auth.CookieGuest, "/"); got != "" {
+		t.Fatalf("still marked as a guest after signing in: %q", got)
+	}
+	// A refresh that is refused, not missing, does not mark the browser.
+	u, _ := url.Parse(e.srv.URL + "/api/v1/auth")
+	b.jar.SetCookies(u, []*http.Cookie{{Name: auth.CookieRefresh, Value: "wrong", Path: "/api/v1/auth"}})
+	if st, _ := b.do("POST", "/auth/refresh", nil, true); st != 401 || b.cookie(auth.CookieGuest, "/") != "" {
+		t.Fatalf("refused refresh: %d, mark %q", st, b.cookie(auth.CookieGuest, "/"))
+	}
+}
+
 func TestLogoutEndsSession(t *testing.T) {
 	e := setup(t)
 	b := e.browser()

@@ -112,7 +112,7 @@ paths:
     post:
       operationId: refreshSession
       summary: Rotate the refresh token and issue a new access token
-      description: Uses the sx_rt cookie. Reusing an old refresh token signs out every device in that session family.
+      description: Uses the sx_rt cookie. Reusing an old refresh token signs out every device in that session family. Without the cookie the answer is 401 and sets sx_guest, which signing in removes; the web app then skips session calls.
       tags: [auth]
       security: [{ csrfHeader: [] }]
       responses:
