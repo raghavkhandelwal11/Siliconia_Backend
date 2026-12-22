@@ -135,6 +135,25 @@ func (s *Service) openIncident(ctx context.Context, tx pgx.Tx, q *store.Queries,
 	return err
 }
 
+// CheckRefunds alerts admins while any refund is stuck: three failed
+// attempts, or refused by the bank (runs with the refund retry job).
+func (s *Service) CheckRefunds(ctx context.Context) (int, error) {
+	stuck, err := s.Q.StuckRefunds(ctx)
+	if err != nil {
+		return 0, err
+	}
+	err = db.InTx(ctx, s.Pool, func(tx pgx.Tx) error {
+		q := s.Q.WithTx(tx)
+		if len(stuck) == 0 {
+			_, err := q.ResolveIncident(ctx, "refunds")
+			return err
+		}
+		msg := fmt.Sprintf("%d refund(s) not paid, first %s: %d paise, status %s", len(stuck), stuck[0].Ref, stuck[0].AmountPaise, stuck[0].Status)
+		return s.openIncident(ctx, tx, q, "refunds", &msg)
+	})
+	return len(stuck), err
+}
+
 // CheckLedger compares every account's ledger with its lots. A mismatch
 // opens the "ledger-invariant" incident (daily job).
 func (s *Service) CheckLedger(ctx context.Context) (int, error) {

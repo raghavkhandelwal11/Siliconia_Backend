@@ -100,6 +100,8 @@ type env struct {
 	prog   *programmes.Service
 	rev    *reviews.Service
 	paysim *simpayout.Sim
+	pays   *payment.Service
+	gate   *gateway
 }
 
 func setup(t *testing.T) *env {
@@ -133,6 +135,7 @@ func setup(t *testing.T) *env {
 	authSvc := &auth.Service{Pool: pool, Q: q, Redis: rdb, Messages: in, Signer: signer, Box: box, Pepper: []byte("p"), Log: log}
 	secret := []byte("whsec-test")
 	pays := &payment.Service{Pool: pool, Q: q, Log: log}
+	gate := &gateway{}
 	shipSecret := []byte("ship-secret")
 	ships := &shipping.Service{Pool: pool, Q: q, Log: log}
 	co := &checkout.Service{Pool: pool, Q: q, Payments: pays, PublicURL: "http://shop.test", Log: log, Shipping: ships}
@@ -148,6 +151,7 @@ func setup(t *testing.T) *env {
 	ships.OnDelivered = programmes.RewardPromoters
 	pays.Hooks = map[string]payment.Hook{"ORDER": co.OnPayment, "MEMBERSHIP": mem.OnPayment, "RENEWAL": mem.OnPayment}
 	ord := &orders.Service{Pool: pool, Q: q, Payments: pays, Log: log}
+	ships.OnUndelivered = ord.OnUndelivered
 	ret := &returns.Service{Pool: pool, Q: q, Payments: pays, Log: log}
 	ships.Returns = ret.OnTracking
 	iss := &issues.Service{Pool: pool, Q: q, Log: log}
@@ -169,7 +173,8 @@ func setup(t *testing.T) *env {
 		WebhookSecret: secret, CaptureDelay: 5 * time.Millisecond, PendingDelay: time.Second, RetryBase: 5 * time.Millisecond, MaxAttempts: 5, Log: log})
 	simSrv := httptest.NewServer(sim.Handler())
 	t.Cleanup(simSrv.Close)
-	pays.Provider = provider.NewSim(simSrv.URL, "k", secret)
+	gate.Provider = provider.NewSim(simSrv.URL, "k", secret)
+	pays.Provider = gate
 	shipSim := simship.New(simship.Config{APIKey: "sk", WebhookURL: srv.URL + "/api/v1/webhooks/shipping", WebhookSecret: shipSecret,
 		Step: 10 * time.Millisecond, RetryBase: 5 * time.Millisecond, MaxAttempts: 5, Log: log})
 	shipSrv := httptest.NewServer(shipSim.Handler())
@@ -182,7 +187,7 @@ func setup(t *testing.T) *env {
 	paySrv := httptest.NewServer(paySim.Handler())
 	t.Cleanup(paySrv.Close)
 	prog.Payout = payoutprovider.NewSim(paySrv.URL, "pk", paySecret)
-	return &env{t: t, ctx: ctx, pool: pool, srv: srv, prods: prods, inbox: in, mr: mr, prog: prog, rev: rev, paysim: paySim,
+	return &env{t: t, ctx: ctx, pool: pool, srv: srv, prods: prods, inbox: in, mr: mr, prog: prog, rev: rev, paysim: paySim, pays: pays, gate: gate,
 		co: co, sim: sim, simURL: simSrv.URL, ship: ships, ships: shipSim, ord: ord, ret: ret, iss: iss, note: note, sent: sent, lau: lau, mem: mem, led: led, rdb: rdb}
 }
 
@@ -196,6 +201,13 @@ func (e *env) listed(store string, name string, price int64, stock int32) (uuid.
 	if _, err := e.pool.Exec(e.ctx, `INSERT INTO seller_profiles (account_id, legal_name, store_name) VALUES ($1, 'L', $2)`, seller, store); err != nil {
 		e.t.Fatal(err)
 	}
+	variant, prod := e.product(seller, name, price, stock)
+	return variant, prod, seller
+}
+
+// product adds a live product with one variant to a seller's store.
+func (e *env) product(seller uuid.UUID, name string, price int64, stock int32) (variant, id uuid.UUID) {
+	e.t.Helper()
 	var cat uuid.UUID
 	_ = e.pool.QueryRow(e.ctx, `SELECT id FROM categories WHERE slug = 'power-banks'`).Scan(&cat)
 	v, err := e.prods.Create(e.ctx, seller, product.CreateInput{CategoryID: cat, Name: name, Brand: "Volt"})
@@ -218,7 +230,7 @@ func (e *env) listed(store string, name string, price int64, stock int32) (uuid.
 	if v, err = e.prods.SetStatus(e.ctx, seller, v.ID, "ACTIVE"); err != nil {
 		e.t.Fatal(err)
 	}
-	return v.Variants[0].ID, v.ID, seller
+	return v.Variants[0].ID, v.ID
 }
 
 type client struct {

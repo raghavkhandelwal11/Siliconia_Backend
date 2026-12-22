@@ -190,6 +190,14 @@ func main() {
 		log.Info("reconciliation", "issues", n)
 		return err
 	})
+	mux.HandleFunc(jobs.TypeRetryRefunds, func(ctx context.Context, _ *asynq.Task) error {
+		n, err := pays.RetryRefunds(ctx)
+		if n > 0 {
+			log.Info("refunds sent on retry", "count", n)
+		}
+		_, serr := m5.CheckRefunds(ctx)
+		return errors.Join(err, serr)
+	})
 	mux.HandleFunc(jobs.TypeLedgerCheck, func(ctx context.Context, _ *asynq.Task) error {
 		n, err := m5.CheckLedger(ctx)
 		log.Info("ledger invariant", "mismatches", n)

@@ -71,6 +71,9 @@ func (s *Service) Start(ctx context.Context, purpose, ref string, account *uuid.
 	if err != nil {
 		return Checkout{}, err
 	}
+	if p.ProviderOrderID != nil && p.CheckoutUrl != nil && *p.CheckoutUrl != "" {
+		return Checkout{PaymentID: p.ID, CheckoutURL: *p.CheckoutUrl}, nil // one session per payment, whatever the gateway does
+	}
 	o, err := s.Provider.CreateOrder(ctx, ref, amount, mandate, returnURL) // idempotent on ref at the provider
 	if err != nil {
 		s.Log.Error("payment create", "ref", ref, "err", err)
@@ -112,16 +115,18 @@ func (s *Service) RevokeMandate(ctx context.Context, mandateID string) error {
 	return nil
 }
 
-// Refund sends money back for a captured payment.
-func (s *Service) Refund(ctx context.Context, paymentID uuid.UUID, amount int64, electrons int32, ref, reason string) (store.Refund, error) {
-	p, err := s.Q.GetPayment(ctx, paymentID)
+// RequestRefund records a refund inside the caller's transaction, so the
+// money owed is never lost. Call SendRefund after the commit; the retry job
+// sends it if that fails. ref makes it happen once.
+func RequestRefund(ctx context.Context, q *store.Queries, paymentID uuid.UUID, amount int64, electrons int32, ref, reason string) (store.Refund, error) {
+	p, err := q.GetPaymentForUpdate(ctx, paymentID) // one refund at a time, or two could pass the limit together
 	if err != nil {
 		return store.Refund{}, err
 	}
 	if p.Status != "CAPTURED" || p.ProviderPaymentID == nil {
 		return store.Refund{}, httpx.NewError(http.StatusConflict, "NOT_REFUNDABLE", "Only captured payments can be refunded")
 	}
-	done, err := s.Q.RefundedTotal(ctx, paymentID)
+	done, err := q.RefundedTotal(ctx, paymentID)
 	if err != nil {
 		return store.Refund{}, err
 	}
@@ -129,20 +134,41 @@ func (s *Service) Refund(ctx context.Context, paymentID uuid.UUID, amount int64,
 		return store.Refund{}, httpx.NewError(http.StatusConflict, "REFUND_TOO_LARGE", "The refund is more than what was paid")
 	}
 	id, _ := uuid.NewV7()
-	r, err := s.Q.CreateRefund(ctx, store.CreateRefundParams{ID: id, PaymentID: paymentID, Ref: ref, AmountPaise: amount, Electrons: electrons, Reason: &reason})
+	return q.CreateRefund(ctx, store.CreateRefundParams{ID: id, PaymentID: paymentID, Ref: ref, AmountPaise: amount, Electrons: electrons, Reason: &reason})
+}
+
+// SendRefund asks the gateway to pay a recorded refund. On failure it stays
+// REQUESTED and RetryRefunds tries again.
+func (s *Service) SendRefund(ctx context.Context, r store.Refund) error {
+	p, err := s.Q.GetPayment(ctx, r.PaymentID)
 	if err != nil {
-		return store.Refund{}, err
+		return err
 	}
-	pr, err := s.Provider.Refund(ctx, *p.ProviderPaymentID, amount, ref)
+	pr, err := s.Provider.Refund(ctx, *p.ProviderPaymentID, r.AmountPaise, r.Ref) // idempotent on ref
 	if err != nil {
-		s.Log.Error("refund create", "ref", ref, "err", err)
-		return r, ErrPaymentDown // stays REQUESTED; a retry job picks it up
+		s.Log.Error("refund not sent; it will be retried", "ref", r.Ref, "attempt", r.Attempts+1, "err", err)
+		return errors.Join(ErrPaymentDown, s.Q.BumpRefundAttempt(ctx, r.ID))
 	}
-	if err := s.Q.SetRefundProvider(ctx, store.SetRefundProviderParams{ID: r.ID, ProviderRefundID: &pr.ProviderRefundID}); err != nil {
-		return r, err
+	return s.Q.SetRefundProvider(ctx, store.SetRefundProviderParams{ID: r.ID, ProviderRefundID: &pr.ProviderRefundID})
+}
+
+// AfterCommit is SendRefund for callers that finish their transaction first.
+func (s *Service) AfterCommit(r store.Refund) func(context.Context) {
+	return func(ctx context.Context) { _ = s.SendRefund(ctx, r) } // logged; the retry job covers it
+}
+
+// RetryRefunds sends refunds the gateway did not accept earlier (worker job).
+func (s *Service) RetryRefunds(ctx context.Context) (sent int, err error) {
+	due, err := s.Q.RefundsToRetry(ctx)
+	if err != nil {
+		return 0, err
 	}
-	r.Status, r.ProviderRefundID = "PROCESSING", &pr.ProviderRefundID
-	return r, nil
+	for _, r := range due {
+		if s.SendRefund(ctx, r) == nil {
+			sent++
+		}
+	}
+	return sent, nil
 }
 
 // HandleWebhook verifies, de-duplicates and applies one provider event.

@@ -184,6 +184,15 @@ func (s *Service) OnPayment(ctx context.Context, tx pgx.Tx, q *store.Queries, p 
 	if pur.Status == "PAID" {
 		return nil, nil
 	}
+	if pur.Status == "EXPIRED" && pur.ElectronsUsed > 0 {
+		// The Electrons part was already given back, so the money alone does
+		// not cover the fee: return it too, as for a late order payment.
+		r, err := payment.RequestRefund(ctx, q, p.ID, p.AmountPaise, 0, pur.Ref+"-LATE", "Payment arrived after the membership purchase expired")
+		if err != nil {
+			return nil, err
+		}
+		return s.Payments.AfterCommit(r), nil
+	}
 	if err := q.SetPurchaseStatus(ctx, store.SetPurchaseStatusParams{ID: pur.ID, Status: "PAID"}); err != nil {
 		return nil, err
 	}

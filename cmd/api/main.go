@@ -121,6 +121,8 @@ func main() {
 	m5 := &admin.Service{Pool: pool, Q: authSvc.Q, Box: authSvc.Box, Payout: prog.Payout, Log: log}
 	prog.SellerPayout = m5.OnPayoutEvent
 	shipments.OnDelivered = programmes.RewardPromoters
+	orderSvc := &orders.Service{Pool: pool, Q: authSvc.Q, Payments: payments, Log: log}
+	shipments.OnUndelivered = orderSvc.OnUndelivered
 	members := &membership.Service{Pool: pool, Q: authSvc.Q, Payments: payments, PublicURL: cfg.PublicBaseURL, Log: log}
 	checkouts := &checkout.Service{Shipping: shipments, Pool: pool, Q: authSvc.Q, Payments: payments, PublicURL: cfg.PublicBaseURL, Log: log, Launches: launches}
 	payments.Hooks = map[string]payment.Hook{"ORDER": checkouts.OnPayment, "MEMBERSHIP": members.OnPayment, "RENEWAL": members.OnPayment}
@@ -154,7 +156,7 @@ func main() {
 		M3:             &m3http.Handler{Electrons: &electrons.Service{Pool: pool, Q: authSvc.Q}, Membership: members, Launches: launches, Redis: rdb},
 		M4:             &m4http.Handler{Reviews: &reviews.Service{Pool: pool, Q: authSvc.Q}, Programmes: prog, Products: products},
 		M5:             &admin.Handler{Svc: m5},
-		Orders:         &orders.Handler{Svc: &orders.Service{Pool: pool, Q: authSvc.Q, Payments: payments, Log: log}},
+		Orders:         &orders.Handler{Svc: orderSvc},
 		GuestPerMinute: cfg.GuestRateLimitPerMinute,
 		Health: &health.Handler{
 			Version: cfg.Version,

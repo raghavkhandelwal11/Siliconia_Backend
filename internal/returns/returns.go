@@ -385,10 +385,9 @@ func (s *Service) receive(ctx context.Context, tx pgx.Tx, q *store.Queries, r st
 	if status != "REFUNDED" || amount == 0 || it.PaymentID == nil {
 		return nil, nil
 	}
-	paymentID, ref, number := *it.PaymentID, r.ID.String()+"-REFUND", r.Number
-	return func(ctx context.Context) {
-		if _, err := s.Payments.Refund(ctx, paymentID, amount, 0, ref, "Return "+number); err != nil {
-			s.Log.Error("return refund failed", "return", number, "err", err)
-		}
-	}, nil
+	owed, err := payment.RequestRefund(ctx, q, *it.PaymentID, amount, 0, r.ID.String()+"-REFUND", "Return "+r.Number)
+	if err != nil {
+		return nil, err
+	}
+	return s.Payments.AfterCommit(owed), nil
 }

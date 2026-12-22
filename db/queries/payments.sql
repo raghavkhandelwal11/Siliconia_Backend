@@ -1,6 +1,8 @@
 -- name: CreatePayment :one
+-- Two requests can ask for the same ref at once; both get the one row.
 INSERT INTO payments (id, purpose, ref, account_id, provider, amount_paise)
 VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT (ref) DO UPDATE SET updated_at = now()
 RETURNING *;
 
 -- name: SetProviderOrder :exec
@@ -8,6 +10,9 @@ UPDATE payments SET provider_order_id = $2, updated_at = now() WHERE id = $1;
 
 -- name: GetPayment :one
 SELECT * FROM payments WHERE id = $1;
+
+-- name: GetPaymentForUpdate :one
+SELECT * FROM payments WHERE id = $1 FOR UPDATE;
 
 -- name: GetPaymentByRef :one
 SELECT * FROM payments WHERE ref = $1;
@@ -34,7 +39,19 @@ VALUES ($1, $2, $3, $4, $5, $6)
 RETURNING *;
 
 -- name: SetRefundProvider :exec
-UPDATE refunds SET provider_refund_id = $2, status = 'PROCESSING', updated_at = now() WHERE id = $1;
+UPDATE refunds SET provider_refund_id = $2, status = 'PROCESSING', updated_at = now() WHERE id = $1 AND status = 'REQUESTED';
+
+-- name: BumpRefundAttempt :exec
+UPDATE refunds SET attempts = attempts + 1, updated_at = now() WHERE id = $1;
+
+-- name: RefundsToRetry :many
+-- Refunds the gateway never accepted: tried again after 2 minutes, then less often, up to hourly.
+SELECT * FROM refunds WHERE status = 'REQUESTED' AND updated_at < now() - least(2 + attempts * 5, 60) * interval '1 minute'
+ORDER BY created_at LIMIT 50;
+
+-- name: StuckRefunds :many
+-- Refunds a person must look at: three failed attempts, or refused by the bank.
+SELECT * FROM refunds WHERE status = 'FAILED' OR (status = 'REQUESTED' AND attempts >= 3) ORDER BY created_at LIMIT 100;
 
 -- name: MarkRefundDone :one
 UPDATE refunds SET status = $2, updated_at = now() WHERE provider_refund_id = $1 AND status <> 'REFUNDED'

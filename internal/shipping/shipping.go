@@ -40,6 +40,9 @@ type Service struct {
 	Log      *slog.Logger
 	// OnDelivered runs for delivered items (promoter rewards).
 	OnDelivered func(ctx context.Context, q *store.Queries, items []uuid.UUID, windowEnd time.Time) error
+	// OnUndelivered runs when a parcel is back with the seller (stock and
+	// refund); it may return work for after the commit.
+	OnUndelivered func(ctx context.Context, q *store.Queries, subOrder uuid.UUID) (func(context.Context), error)
 	// Demos applies scans on demo units sent to creators (programmes module).
 	Demos func(ctx context.Context, tx pgx.Tx, q *store.Queries, sh store.Shipment, status string) error
 	// Returns applies scans on return pickups (the returns module).
@@ -341,6 +344,15 @@ func (s *Service) apply(ctx context.Context, tx pgx.Tx, q *store.Queries, e prov
 		}
 	} else if _, err := q.SetSubOrderStatus(ctx, store.SetSubOrderStatusParams{ID: so.ID, Status: next}); err != nil {
 		return err
+	}
+	if next == store.SubStatusRTO && s.OnUndelivered != nil {
+		fn, err := s.OnUndelivered(ctx, q, so.ID)
+		if err != nil {
+			return err
+		}
+		if fn != nil {
+			*after = append(*after, fn)
+		}
 	}
 	_, err = outbox.Add(ctx, tx, TopicStatusChanged, so.ID.String(), map[string]any{
 		"subOrderId": so.ID, "orderId": so.OrderID, "status": next, "awb": sh.Awb, "tracking": e.Status, "at": e.At})

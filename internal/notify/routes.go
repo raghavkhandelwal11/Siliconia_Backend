@@ -228,9 +228,13 @@ func subOrderChanged(ctx context.Context, q *store.Queries, p payload) ([]Notice
 		return []Notice{{Account: d.BuyerID, Template: "order_delivered", Title: "Order " + d.Number + " delivered",
 			Body: "Order " + d.Number + from + " was delivered. Not right? Return or replace within 7 days.", Link: link}}, nil
 	case "RTO":
+		refund := ""
+		if d.PayMethod == "ONLINE" && d.SubtotalPaise > 0 {
+			refund = " Your refund is on its way."
+		}
 		return []Notice{
 			{Account: d.BuyerID, Template: "order_rto", Title: "Order " + d.Number + " returned to seller",
-				Body: "The courier couldn't deliver order " + d.Number + " and returned it to the seller.", Link: link},
+				Body: "The courier couldn't deliver order " + d.Number + " and returned it to the seller." + refund, Link: link},
 			{Account: d.SellerID, Template: "order_rto", Title: "Order " + d.Number + " coming back",
 				Body: "Order " + d.Number + " could not be delivered and is returning to you.", Link: "/seller/orders/" + subID.String()},
 		}, nil
@@ -241,7 +245,7 @@ func subOrderChanged(ctx context.Context, q *store.Queries, p payload) ([]Notice
 		}
 		refund := ""
 		if d.PayMethod == "ONLINE" {
-			refund = " Your refund of " + rupees(d.SubtotalPaise) + " is on its way."
+			refund = " Your refund is on its way." // the exact amount follows when it is paid: Electrons come back separately
 		}
 		out := []Notice{{Account: d.BuyerID, Template: "order_cancelled", Title: "Order " + d.Number + " cancelled",
 			Body: "Items" + from + " in order " + d.Number + " were cancelled." + reason + refund, Link: link}}

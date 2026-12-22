@@ -706,12 +706,11 @@ func (s *Service) OnPayment(ctx context.Context, tx pgx.Tx, q *store.Queries, p 
 		_, err = outbox.Add(ctx, tx, "order.confirmed", o.Number, map[string]any{"orderId": o.ID, "number": o.Number, "buyerId": o.BuyerID, "payMethod": o.PayMethod, "payablePaise": o.PayablePaise})
 		return nil, err
 	case "EXPIRED": // money arrived too late: give it back automatically (LLD 8.3)
-		paymentID, amount, ref := p.ID, p.AmountPaise, o.Number+"-LATE"
-		return func(ctx context.Context) {
-			if _, err := s.Payments.Refund(ctx, paymentID, amount, 0, ref, "Payment arrived after the order expired"); err != nil {
-				s.Log.Error("late payment refund failed", "order", o.Number, "err", err)
-			}
-		}, nil
+		r, err := payment.RequestRefund(ctx, q, p.ID, p.AmountPaise, 0, o.Number+"-LATE", "Payment arrived after the order expired")
+		if err != nil {
+			return nil, err
+		}
+		return s.Payments.AfterCommit(r), nil
 	}
 	return nil, nil
 }

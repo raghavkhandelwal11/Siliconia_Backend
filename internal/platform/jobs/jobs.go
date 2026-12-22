@@ -64,6 +64,7 @@ type Periodic struct {
 var Schedule = []Periodic{
 	{Spec: "@every 1m", Type: TypeHeartbeat, Queue: QueueLow},
 	{Spec: "@every 30s", Type: TypeExpireOrders, Queue: QueueCritical},
+	{Spec: "@every 2m", Type: TypeRetryRefunds, Queue: QueueCritical},
 	{Spec: "15 3 * * *", Type: TypeCloseIssues, Queue: QueueLow},
 	{Spec: "5 * * * *", Type: TypeMatureElectrons, Queue: QueueDefault},
 	{Spec: "0 1 * * *", Type: TypeExpireElectrons, Queue: QueueDefault},
@@ -114,6 +115,9 @@ const (
 	TypeLedgerCheck  = "electrons:invariant"
 	TypePurge        = "retention:purge"
 )
+
+// TypeRetryRefunds sends refunds the gateway did not accept (LLD 10).
+const TypeRetryRefunds = "payments:retry-refunds"
 
 // TypeCloseIssues closes issues resolved more than 7 days ago (LLD 10).
 const TypeCloseIssues = "issues:close-resolved"
