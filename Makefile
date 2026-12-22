@@ -3,6 +3,7 @@ SHELL := /bin/bash
 COMPOSE := docker compose -f deploy/compose/docker-compose.yml
 SQLC := docker run --rm -v "$(CURDIR)":/src -w /src sqlc/sqlc:1.27.0
 TEST_DB ?= postgres://siliconia:siliconia@localhost:5432/siliconia_test?sslmode=disable
+PERF_DB ?= postgres://siliconia:siliconia@localhost:5432/siliconia_perf?sslmode=disable
 
 .PHONY: help
 help: ## Show targets
@@ -55,6 +56,14 @@ test-integration: ## Integration tests against the Compose PostgreSQL (make up f
 	  $(COMPOSE) exec -T postgres createdb -U siliconia siliconia_test
 	# -p 1: integration packages share one test database.
 	TEST_DATABASE_URL="$(TEST_DB)" go test -race -count=1 -p 1 ./...
+
+.PHONY: perf-search
+perf-search: ## Measure search at 20,000 products (target: under 100 ms) in a throwaway database, siliconia_perf
+	$(COMPOSE) exec -T postgres psql -q -U siliconia -d postgres -c "DROP DATABASE IF EXISTS siliconia_perf" -c "CREATE DATABASE siliconia_perf"
+	APP_MODE=local DATABASE_URL="$(PERF_DB)" go run ./cmd/migrate up
+	APP_MODE=local DATABASE_URL="$(PERF_DB)" go run ./cmd/seed
+	$(COMPOSE) exec -T postgres psql -q -U siliconia -d siliconia_perf < scripts/perf-catalogue.sql
+	PERF_DATABASE_URL="$(PERF_DB)" go test ./internal/search -run TestSpeedAt20kProducts -count=1 -v
 
 .PHONY: generate
 generate: ## Regenerate sqlc code from db/queries

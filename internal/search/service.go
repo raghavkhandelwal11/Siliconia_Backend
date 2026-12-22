@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"slices"
 	"strings"
 
@@ -85,26 +86,27 @@ type Service struct {
 	Q    *store.Queries
 }
 
-// listing is every product a shopper may see, with its price, stock and cover.
-const listing = `
-SELECT p.id, p.slug, p.name, p.brand, p.is_local, p.rating_avg::float8 AS rating_avg, p.rating_count, p.created_at,
-       p.specs, p.category_id, p.search, sp.verified_tag,
-       to_tsvector('english', c.name || ' ' || coalesce(pc.name, '')) AS cat_search, c.name AS cat_name,
-       pv.price_paise, pv.mrp_paise, st.available, st.sold, coalesce(cov.storage_key, '') AS cover
-FROM products p
-JOIN accounts a ON a.id = p.seller_id AND a.status = 'ACTIVE' AND a.approval = 'APPROVED'
-JOIN seller_profiles sp ON sp.account_id = p.seller_id
-JOIN categories c ON c.id = p.category_id
-LEFT JOIN categories pc ON pc.id = c.parent_id
-JOIN LATERAL (SELECT v.price_paise, v.mrp_paise FROM variants v WHERE v.product_id = p.id ORDER BY v.price_paise, v.position LIMIT 1) pv ON TRUE
-JOIN LATERAL (SELECT coalesce(sum(l.quantity - l.reserved - l.sold), 0)::int AS available, coalesce(sum(l.sold), 0)::int AS sold
-              FROM inventory_lots l JOIN variants v ON v.id = l.variant_id WHERE v.product_id = p.id AND l.kind = 'SELLER') st ON TRUE
-LEFT JOIN LATERAL (SELECT u.storage_key FROM product_images i JOIN uploads u ON u.id = i.upload_id
-                   WHERE i.product_id = p.id ORDER BY i.position LIMIT 1) cov ON TRUE
-WHERE p.status = 'ACTIVE'`
+// fresh brings the read model (product_listings, T9.1) up to date with changes
+// made since the last search. Usually there is nothing to do and this is one
+// index lookup. If it fails, search still answers from the rows it has.
+func (s *Service) fresh(ctx context.Context) {
+	const batch = 5000
+	for range 20 {
+		var taken int
+		err := s.Pool.QueryRow(ctx, "SELECT CASE WHEN EXISTS (SELECT 1 FROM listing_dirty) THEN refresh_product_listings($1) ELSE 0 END", batch).Scan(&taken)
+		if err != nil {
+			slog.WarnContext(ctx, "listing refresh", "err", err)
+			return
+		}
+		if taken < batch {
+			return
+		}
+	}
+}
 
 // Search returns one page plus facets.
 func (s *Service) Search(ctx context.Context, p Params) (Result, error) {
+	s.fresh(ctx)
 	res := Result{Items: []Card{}, Page: p.Page, PageSize: p.PageSize, Facets: Facets{Categories: []Count{}, Brands: []Count{}, Specs: []SpecFacet{}}}
 	var schema *catalogue.SpecSchema
 	var categoryIDs []uuid.UUID
@@ -141,7 +143,11 @@ func (s *Service) Search(ctx context.Context, p Params) (Result, error) {
 		qArg = base.arg(p.Q)
 		like := base.arg("%" + escapeLike(p.Q) + "%")
 		// Category names count too, so "power bank" or "tv" finds those products.
-		base.where("(l.search @@ websearch_to_tsquery('english', " + qArg + ") OR l.cat_search @@ websearch_to_tsquery('english', " + qArg + ") OR l.name % " + qArg + " OR l.name ILIKE " + like + " OR l.brand ILIKE " + like + " OR l.cat_name ILIKE " + like + ")")
+		match := "l.doc @@ websearch_to_tsquery('english', " + qArg + ") OR l.search_text ILIKE " + like
+		if len([]rune(p.Q)) > 2 { // similarity needs three letters to mean anything
+			match += " OR l.name % " + qArg
+		}
+		base.where("(" + match + ")")
 	}
 	if p.PriceMin > 0 {
 		base.where("l.price_paise >= " + base.arg(p.PriceMin))
@@ -198,8 +204,8 @@ func (s *Service) Search(ctx context.Context, p Params) (Result, error) {
 	withBrand(all)
 	withSpecs(all)
 	order := orderBy(p.Sort, qArg)
-	sql := "WITH l AS (" + listing + ") SELECT l.id, l.slug, l.name, l.brand, l.cover, l.price_paise, l.mrp_paise, l.available, " +
-		"l.rating_avg, l.rating_count, l.is_local, l.verified_tag, count(*) OVER () FROM l WHERE " + all.clause() +
+	sql := "SELECT l.product_id, l.slug, l.name, l.brand, l.cover, l.price_paise, l.mrp_paise, l.available, " +
+		"l.rating_avg, l.rating_count, l.is_local, l.verified_tag, count(*) OVER () FROM product_listings l WHERE " + all.clause() +
 		" ORDER BY " + order + " LIMIT " + all.arg(p.PageSize) + " OFFSET " + all.arg((p.Page-1)*p.PageSize)
 	rows, err := s.Pool.Query(ctx, sql, all.args...)
 	if err != nil {
@@ -231,7 +237,7 @@ func (s *Service) Search(ctx context.Context, p Params) (Result, error) {
 		cnt := base.clone()
 		withBrand(cnt)
 		withSpecs(cnt)
-		if err := s.Pool.QueryRow(ctx, "WITH l AS ("+listing+") SELECT count(*) FROM l WHERE "+cnt.clause(), cnt.args...).Scan(&res.Total); err != nil {
+		if err := s.Pool.QueryRow(ctx, "SELECT count(*) FROM product_listings l WHERE "+cnt.clause(), cnt.args...).Scan(&res.Total); err != nil {
 			return res, err
 		}
 	}
@@ -239,14 +245,14 @@ func (s *Service) Search(ctx context.Context, p Params) (Result, error) {
 	// 2. Brands: everything except the brand filter.
 	nb := base.clone()
 	withSpecs(nb)
-	if err := s.counts(ctx, "WITH l AS ("+listing+") SELECT l.brand, '', count(*) FROM l WHERE "+nb.clause()+
+	if err := s.counts(ctx, "SELECT l.brand, '', count(*) FROM product_listings l WHERE "+nb.clause()+
 		" AND l.brand <> '' GROUP BY l.brand ORDER BY count(*) DESC, l.brand LIMIT 30", nb.args, &res.Facets.Brands); err != nil {
 		return res, err
 	}
 
 	// 3. Price range and categories: the base set.
 	var lo, hi *int64
-	if err := s.Pool.QueryRow(ctx, "WITH l AS ("+listing+") SELECT min(l.price_paise), max(l.price_paise) FROM l WHERE "+base.clause(), base.args...).Scan(&lo, &hi); err != nil {
+	if err := s.Pool.QueryRow(ctx, "SELECT min(l.price_paise), max(l.price_paise) FROM product_listings l WHERE "+base.clause(), base.args...).Scan(&lo, &hi); err != nil {
 		return res, err
 	}
 	if lo != nil && hi != nil {
@@ -255,7 +261,7 @@ func (s *Service) Search(ctx context.Context, p Params) (Result, error) {
 	cb := base.clone()
 	withBrand(cb)
 	withSpecs(cb)
-	if err := s.counts(ctx, "WITH l AS ("+listing+") SELECT c.slug, c.name, count(*) FROM l JOIN categories c ON c.id = l.category_id WHERE "+
+	if err := s.counts(ctx, "SELECT c.slug, c.name, count(*) FROM product_listings l JOIN categories c ON c.id = l.category_id WHERE "+
 		cb.clause()+" GROUP BY c.slug, c.name ORDER BY count(*) DESC, c.name LIMIT 20", cb.args, &res.Facets.Categories); err != nil {
 		return res, err
 	}
@@ -302,7 +308,7 @@ func (s *Service) specFacets(ctx context.Context, schema catalogue.SpecSchema, b
 	}
 	k := b.arg(keys)
 	where := b.clause()
-	sql := "WITH l AS (" + listing + "), m AS (SELECT l.specs FROM l WHERE " + where + "), kv AS (SELECT e.key, e.value FROM m, jsonb_each(m.specs) e WHERE e.key = ANY(" + k + "))" +
+	sql := "WITH m AS (SELECT l.specs FROM product_listings l WHERE " + where + "), kv AS (SELECT e.key, e.value FROM m, jsonb_each(m.specs) e WHERE e.key = ANY(" + k + "))" +
 		" SELECT key, value #>> '{}', count(*), NULL::float8, NULL::float8 FROM kv WHERE jsonb_typeof(value) IN ('string', 'boolean') GROUP BY 1, 2" +
 		" UNION ALL SELECT kv.key, x, count(*), NULL, NULL FROM kv, jsonb_array_elements_text(kv.value) x WHERE jsonb_typeof(kv.value) = 'array' GROUP BY 1, 2" +
 		" UNION ALL SELECT key, NULL, count(*), min((value #>> '{}')::float8), max((value #>> '{}')::float8) FROM kv WHERE jsonb_typeof(value) = 'number' GROUP BY 1"
@@ -415,20 +421,20 @@ func fieldOf(schema *catalogue.SpecSchema, key string) catalogue.SpecField {
 func orderBy(sort, qArg string) string {
 	switch sort {
 	case "price_asc":
-		return "l.price_paise, l.id"
+		return "l.price_paise, l.product_id"
 	case "price_desc":
-		return "l.price_paise DESC, l.id"
+		return "l.price_paise DESC, l.product_id"
 	case "newest":
-		return "l.created_at DESC, l.id"
+		return "l.created_at DESC, l.product_id"
 	case "rating":
-		return "l.rating_avg DESC, l.rating_count DESC, l.id"
+		return "l.rating_avg DESC, l.rating_count DESC, l.product_id"
 	case "popular":
-		return "l.sold DESC, l.rating_count DESC, l.id"
+		return "l.sold DESC, l.rating_count DESC, l.product_id"
 	}
 	if qArg != "" {
-		return "ts_rank(l.search, websearch_to_tsquery('english', " + qArg + ")) + similarity(l.name, " + qArg + ") DESC, l.id"
+		return "ts_rank(l.doc, websearch_to_tsquery('english', " + qArg + ")) + similarity(l.name, " + qArg + ") DESC, l.product_id"
 	}
-	return "l.sold DESC, l.created_at DESC, l.id" // relevance without text: popular, then new
+	return "l.sold DESC, l.created_at DESC, l.product_id" // relevance without text: popular, then new
 }
 
 func escapeLike(s string) string {

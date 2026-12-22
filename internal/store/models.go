@@ -687,6 +687,11 @@ type LegalDoc struct {
 	PublishedBy *uuid.UUID `json:"publishedBy"`
 }
 
+type ListingDirty struct {
+	ID        int64     `json:"id"`
+	ProductID uuid.UUID `json:"productId"`
+}
+
 type Membership struct {
 	ID              uuid.UUID  `json:"id"`
 	AccountID       uuid.UUID  `json:"accountId"`
@@ -924,6 +929,48 @@ type ProductImage struct {
 	UploadID  uuid.UUID `json:"uploadId"`
 	Position  int32     `json:"position"`
 	Alt       string    `json:"alt"`
+}
+
+type ProductListing struct {
+	ProductID   uuid.UUID   `json:"productId"`
+	Slug        string      `json:"slug"`
+	Name        string      `json:"name"`
+	Brand       string      `json:"brand"`
+	CategoryID  uuid.UUID   `json:"categoryId"`
+	IsLocal     bool        `json:"isLocal"`
+	VerifiedTag bool        `json:"verifiedTag"`
+	RatingAvg   float64     `json:"ratingAvg"`
+	RatingCount int32       `json:"ratingCount"`
+	CreatedAt   time.Time   `json:"createdAt"`
+	PricePaise  int64       `json:"pricePaise"`
+	MrpPaise    int64       `json:"mrpPaise"`
+	Available   int32       `json:"available"`
+	Sold        int32       `json:"sold"`
+	Cover       string      `json:"cover"`
+	Specs       []byte      `json:"specs"`
+	Doc         interface{} `json:"doc"`
+	SearchText  string      `json:"searchText"`
+}
+
+type ProductListingSource struct {
+	ProductID   uuid.UUID   `json:"productId"`
+	Slug        string      `json:"slug"`
+	Name        string      `json:"name"`
+	Brand       string      `json:"brand"`
+	CategoryID  uuid.UUID   `json:"categoryId"`
+	IsLocal     bool        `json:"isLocal"`
+	VerifiedTag bool        `json:"verifiedTag"`
+	RatingAvg   float64     `json:"ratingAvg"`
+	RatingCount int32       `json:"ratingCount"`
+	CreatedAt   time.Time   `json:"createdAt"`
+	PricePaise  int64       `json:"pricePaise"`
+	MrpPaise    int64       `json:"mrpPaise"`
+	Available   int32       `json:"available"`
+	Sold        int32       `json:"sold"`
+	Cover       string      `json:"cover"`
+	Specs       []byte      `json:"specs"`
+	Doc         interface{} `json:"doc"`
+	SearchText  interface{} `json:"searchText"`
 }
 
 type ProductsOfWeek struct {

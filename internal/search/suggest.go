@@ -15,11 +15,12 @@ type Suggestion struct {
 
 // Suggest returns up to 5 products, 3 brands and 3 categories for typed text.
 func (s *Service) Suggest(ctx context.Context, q string) ([]Suggestion, error) {
+	s.fresh(ctx)
 	out := []Suggestion{}
 	like := "%" + escapeLike(q) + "%"
 	prefix := escapeLike(q) + "%"
-	rows, err := s.Pool.Query(ctx, "WITH l AS ("+listing+`) SELECT l.slug, l.name, l.brand, l.cover FROM l
-		WHERE l.name ILIKE $1 OR l.name % $2 OR l.search @@ websearch_to_tsquery('english', $2)
+	rows, err := s.Pool.Query(ctx, `SELECT l.slug, l.name, l.brand, l.cover FROM product_listings l
+		WHERE l.name ILIKE $1 OR l.name % $2 OR l.doc @@ websearch_to_tsquery('english', $2)
 		ORDER BY (l.name ILIKE $3) DESC, similarity(l.name, $2) DESC, l.sold DESC LIMIT 5`, like, q, prefix)
 	if err != nil {
 		return nil, err
@@ -38,7 +39,7 @@ func (s *Service) Suggest(ctx context.Context, q string) ([]Suggestion, error) {
 		out = append(out, sg)
 	}
 	rows.Close()
-	rows, err = s.Pool.Query(ctx, "WITH l AS ("+listing+`) SELECT l.brand FROM l WHERE l.brand ILIKE $1 GROUP BY l.brand ORDER BY count(*) DESC LIMIT 3`, prefix)
+	rows, err = s.Pool.Query(ctx, `SELECT l.brand FROM product_listings l WHERE l.brand ILIKE $1 GROUP BY l.brand ORDER BY count(*) DESC LIMIT 3`, prefix)
 	if err != nil {
 		return nil, err
 	}
