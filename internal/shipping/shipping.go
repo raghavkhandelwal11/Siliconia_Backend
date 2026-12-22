@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"sync"
@@ -31,6 +32,9 @@ var (
 	ErrNotServiceable = httpx.NewError(http.StatusConflict, "NOT_SERVICEABLE", "No courier delivers to this PIN code right now")
 	ErrShippingDown   = httpx.ErrUnavailable.WithDetail("The courier service is not responding. Try again in a minute")
 )
+
+// errUnknownShipment makes the courier send a scan again.
+var errUnknownShipment = errors.New("tracking for a shipment that is not saved")
 
 // Service books shipments and tracks them.
 type Service struct {
@@ -264,8 +268,9 @@ func (s *Service) HandleWebhook(r *http.Request) error {
 func (s *Service) apply(ctx context.Context, tx pgx.Tx, q *store.Queries, e provider.Event, after *[]func(context.Context)) error {
 	sh, err := q.GetShipmentByAWBForUpdate(ctx, e.AWB)
 	if errors.Is(err, pgx.ErrNoRows) {
-		s.Log.Warn("tracking for unknown shipment", "awb", e.AWB)
-		return nil
+		// The first scans can arrive before Ship has committed the booking.
+		// Failing makes the courier send them again; accepting would lose them.
+		return fmt.Errorf("%w: %s", errUnknownShipment, e.AWB)
 	}
 	if err != nil {
 		return err

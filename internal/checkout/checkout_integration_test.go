@@ -177,7 +177,7 @@ func setup(t *testing.T) *env {
 	gate.Provider = provider.NewSim(simSrv.URL, "k", secret)
 	pays.Provider = gate
 	shipSim := simship.New(simship.Config{APIKey: "sk", WebhookURL: srv.URL + "/api/v1/webhooks/shipping", WebhookSecret: shipSecret,
-		Step: 10 * time.Millisecond, RetryBase: 5 * time.Millisecond, MaxAttempts: 5, Log: log})
+		Step: 10 * time.Millisecond, RetryBase: 5 * time.Millisecond, MaxAttempts: 10, Log: log})
 	shipSrv := httptest.NewServer(shipSim.Handler())
 	t.Cleanup(shipSrv.Close)
 	ships.Provider = shipprovider.NewSim(shipSrv.URL, "sk", shipSecret)

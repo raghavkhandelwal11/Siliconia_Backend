@@ -576,8 +576,8 @@ func TestCourierEventsApplyOnceAndInOrder(t *testing.T) {
 	if st := e.scan("evt-forged", awb, "RTO_DELIVERED", last.Add(time.Hour), "wrong"); st != 400 {
 		t.Fatalf("bad signature: %d", st)
 	}
-	if st := e.scan("evt-unknown", "NOSUCHAWB", "DELIVERED", last, "ship-secret"); st != 200 {
-		t.Fatalf("unknown parcel: %d", st)
+	if st := e.scan("evt-unknown", "NOSUCHAWB", "DELIVERED", last, "ship-secret"); st != 500 {
+		t.Fatalf("unknown parcel must be sent again, not accepted: %d", st)
 	}
 	if events() != n {
 		t.Fatal("neither event belongs to this parcel")
