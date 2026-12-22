@@ -51,7 +51,7 @@ func TestProductPage(t *testing.T) {
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	q := store.New(pool)
-	prods := &product.Service{Pool: pool, Q: q, Store: storage.NewMemory(), Log: log}
+	prods := &product.Service{Pool: pool, Q: q, Store: storage.NewMemory(), Log: log, NoSizes: true}
 	svc := &pdp.Service{Q: q, Search: &search.Service{Pool: pool, Q: q}}
 	srv := httptest.NewServer(server.New(server.Deps{Log: log, Health: &health.Handler{}, PDP: &pdp.Handler{Svc: svc},
 		Search: &search.Handler{Svc: svc.Search}}))

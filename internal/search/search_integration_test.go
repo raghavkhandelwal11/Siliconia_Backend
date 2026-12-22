@@ -61,7 +61,7 @@ func setup(t *testing.T) *fixture {
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	q := store.New(pool)
-	prod := &product.Service{Pool: pool, Q: q, Store: storage.NewMemory(), Log: log}
+	prod := &product.Service{Pool: pool, Q: q, Store: storage.NewMemory(), Log: log, NoSizes: true}
 	srv := httptest.NewServer(server.New(server.Deps{Log: log, Health: &health.Handler{}, Search: &search.Handler{Svc: &search.Service{Pool: pool, Q: q}}}))
 	t.Cleanup(srv.Close)
 	img := image.NewNRGBA(image.Rect(0, 0, 500, 500))

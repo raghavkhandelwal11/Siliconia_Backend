@@ -70,8 +70,10 @@ func (s *Service) storeImage(ctx context.Context, owner uuid.UUID, purpose, pref
 	}
 	// Without its smaller copies a photo still shows, only larger, so a failure
 	// here does not fail the upload; BackfillSizes makes them later.
-	if err := storeSizes(ctx, s.Store, key, img.Data); err != nil {
-		s.Log.Error("image sizes", "key", key, "err", err)
+	if !s.NoSizes {
+		if err := storeSizes(ctx, s.Store, key, img.Data); err != nil {
+			s.Log.Error("image sizes", "key", key, "err", err)
+		}
 	}
 	return UploadView{ID: up.ID, URL: MediaURL(key), Width: up.Width, Height: up.Height}, nil
 }

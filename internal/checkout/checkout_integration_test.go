@@ -141,7 +141,7 @@ func setup(t *testing.T) *env {
 	led := &electrons.Service{Pool: pool, Q: q}
 	co.Launches = lau
 	box2, _ := crypto.NewBox(config.DevKey("encryption-master"))
-	prods := &product.Service{Pool: pool, Q: q, Store: storage.NewMemory(), Log: log}
+	prods := &product.Service{Pool: pool, Q: q, Store: storage.NewMemory(), Log: log, NoSizes: true}
 	rev := &reviews.Service{Pool: pool, Q: q}
 	prog := &programmes.Service{Pool: pool, Q: q, Box: box2, KYC: okKYC{}, Log: log}
 	ships.Demos = prog.OnDemoTracking

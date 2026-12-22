@@ -95,7 +95,7 @@ func setup(t *testing.T) *env {
 		Cart: &cart.Handler{Svc: &cart.Service{Pool: pool, Q: q}},
 	}))
 	t.Cleanup(srv.Close)
-	return &env{t: t, ctx: ctx, pool: pool, srv: srv, prods: &product.Service{Pool: pool, Q: q, Store: storage.NewMemory(), Log: log}, inbox: in, mr: mr}
+	return &env{t: t, ctx: ctx, pool: pool, srv: srv, prods: &product.Service{Pool: pool, Q: q, Store: storage.NewMemory(), Log: log, NoSizes: true}, inbox: in, mr: mr}
 }
 
 // listed creates a live product with one variant and returns its variant ID.
