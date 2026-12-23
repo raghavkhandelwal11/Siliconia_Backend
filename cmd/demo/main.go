@@ -1,6 +1,7 @@
 // Command demo fills a fresh prototype with a small demo store so listings,
 // search and product pages have something to show: one approved seller and
-// about two dozen products with generated photos. Brands are fictional.
+// about seventy products with generated pictures
+// (cmd/photos swaps in real photos). Brands are fictional.
 // It runs once; later runs do nothing. Full demo data arrives with T6.5.
 package main
 
@@ -17,6 +18,7 @@ import (
 	"image/png"
 	"math"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -142,7 +144,7 @@ func main() {
 	if err != nil {
 		fail(log, err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
 	pool, err := db.Open(ctx, cfg.DatabaseURL)
 	if err != nil {
@@ -181,7 +183,8 @@ func main() {
 	}
 	svc := &product.Service{Pool: pool, Q: q, Store: media, Log: log}
 	added := 0
-	for _, d := range products {
+	all := slices.Concat(products, more)
+	for _, d := range all {
 		var exists bool
 		if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM products WHERE seller_id = $1 AND name = $2)`, seller, d.name).Scan(&exists); err != nil {
 			fail(log, err)
@@ -197,7 +200,7 @@ func main() {
 	if err := scheduleLaunch(ctx, pool, q, seller); err != nil {
 		fail(log, fmt.Errorf("launch: %w", err))
 	}
-	log.Info("demo store ready", "added", added, "products", len(products), "seller_phone", demoPhone)
+	log.Info("demo store ready", "added", added, "products", len(all), "seller_phone", demoPhone)
 }
 
 // scheduleLaunch puts a members-only launch deal on the calendar (three days
