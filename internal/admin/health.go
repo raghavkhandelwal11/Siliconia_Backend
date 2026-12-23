@@ -58,8 +58,9 @@ func (m *Monitor) get(ctx context.Context, u string, out any) error {
 
 // Checks lists the probes: API readiness, catalogue, search, a product page,
 // the shop's home page and each simulator. Opening the home page every five
-// minutes also keeps the host's page function running: after a quiet spell
-// its first visitor waited about 5 seconds (assessment v2, P4).
+// minutes also shortens the first visit after a quiet spell, when the host
+// has to start its page function again (assessment v2, P4): about 2 seconds
+// after 5 idle minutes, against 3 to 5 after a longer gap.
 func (m *Monitor) Checks() []Check {
 	api := m.APIURL + "/api/v1"
 	cs := []Check{

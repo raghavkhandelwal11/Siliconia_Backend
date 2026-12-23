@@ -56,5 +56,5 @@ deploy/compose/ docker-compose.yml · Caddyfile · .env.example
 
 - One task (issue in the Siliconia repo) → one branch → one pull request; `ci-success` must pass.
 - Migrations are timestamp-named and expand/contract; never edit a merged migration.
-- Money is integer paise, rates are basis points, IDs are UUIDv7.
+- Money is integer paise and rates are basis points. Records that belong to a person get random IDs (`ids.New`); internal rows use UUIDv7.
 - Every outside service sits behind an interface in `internal/provider` with a free simulator.
