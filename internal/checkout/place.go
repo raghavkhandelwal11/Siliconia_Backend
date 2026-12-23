@@ -16,6 +16,7 @@ import (
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/electrons"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/db"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/httpx"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/ids"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/outbox"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/store"
 )
@@ -122,7 +123,7 @@ func (s *Service) Place(ctx context.Context, b Buyer, key string, in PlaceInput)
 			}
 		}
 
-		orderID, _ = uuid.NewV7()
+		orderID = ids.New()
 		now := time.Now()
 		status, subStatus := "PENDING_PAYMENT", store.SubStatusPENDINGPAYMENT
 		var confirmed *time.Time
@@ -162,7 +163,7 @@ func (s *Service) Place(ctx context.Context, b Buyer, key string, in PlaceInput)
 		for i, r := range rows {
 			subID, ok := subs[r.SellerID]
 			if !ok {
-				subID, _ = uuid.NewV7()
+				subID = ids.New()
 				var subtotal int64
 				for _, x := range rows {
 					if x.SellerID == r.SellerID {

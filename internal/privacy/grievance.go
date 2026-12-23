@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/httpx"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/ids"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/provider/messaging"
 )
 
@@ -89,7 +90,7 @@ func (s *Service) RaiseGrievance(ctx context.Context, accountID uuid.UUID, subje
 	case email != nil:
 		contact = *email
 	}
-	id, _ := uuid.NewV7()
+	id := ids.New()
 	now := s.now()
 	g, err := scanGrievance(s.Pool.QueryRow(ctx, `INSERT INTO grievances (id, number, account_id, contact, subject, body, acknowledged_at, due_at, created_at, updated_at)
 	    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $7, $7) RETURNING `+grievanceCols,

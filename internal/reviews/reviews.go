@@ -18,6 +18,7 @@ import (
 
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/db"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/httpx"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/ids"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/store"
 )
 
@@ -48,7 +49,7 @@ func (s *Service) Create(ctx context.Context, buyer, itemID uuid.UUID, in Input)
 	if in.Rating < 1 || in.Rating > 5 || len([]rune(in.Title)) > 120 || len([]rune(in.Body)) > 3000 || len(in.PhotoIDs) > 5 {
 		return uuid.Nil, httpx.ErrValidation.WithDetail("Rate 1 to 5 stars; title up to 120 and review up to 3000 characters; up to 5 photos")
 	}
-	id, _ := uuid.NewV7()
+	id := ids.New()
 	err := db.InTx(ctx, s.Pool, func(tx pgx.Tx) error {
 		q := s.Q.WithTx(tx)
 		it, err := q.ReviewableItem(ctx, itemID)
@@ -205,7 +206,7 @@ func (s *Service) Feedback(ctx context.Context, buyer, productID uuid.UUID, cate
 	} else if !ok {
 		return ErrNotYours
 	}
-	id, _ := uuid.NewV7()
+	id := ids.New()
 	_, err := s.Q.CreateFeedback(ctx, store.CreateFeedbackParams{ID: id, ProductID: productID, BuyerID: buyer, Category: category, Body: body})
 	return err
 }
