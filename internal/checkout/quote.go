@@ -15,6 +15,9 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/cart"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/electrons"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/launch"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/membership"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/httpx"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/shipping"
@@ -199,104 +202,67 @@ type source struct {
 	rows     []store.CheckoutLinesRow
 	cartID   *uuid.UUID
 	launchID *uuid.UUID
-	claim    *store.LaunchClaim
+	claim    *uuid.UUID
 	deal     bool
 	key      string
 }
 
-var (
-	ErrClaimGone   = httpx.NewError(http.StatusConflict, "CLAIM_EXPIRED", "Your reserved deal has expired. Reserve again if units are left")
-	ErrLaunchState = httpx.NewError(http.StatusConflict, "LAUNCH_NOT_ON_SALE", "Launch units are not on sale right now")
-)
-
 // lines loads the cart, a held launch claim, or launch-normal units.
 func (s *Service) lines(ctx context.Context, q *store.Queries, buyer uuid.UUID, in QuoteInput, lock bool) (source, error) {
-	launchRow := func(id uuid.UUID, deal bool, qty int32) (store.CheckoutLinesRow, error) {
-		l, err := q.LaunchLine(ctx, id)
-		if err != nil {
-			return store.CheckoutLinesRow{}, err
-		}
-		price, lot, avail := l.NormalPricePaise, l.NormalLotID, l.NormalAvailable
-		if deal {
-			price, lot, avail = l.DealPricePaise, l.DealLotID, qty
-		}
-		yes := true
-		return store.CheckoutLinesRow{VariantID: l.VariantID, Qty: qty, PricePaise: price, MrpPaise: l.MrpPaise, Attrs: l.Attrs, ProductID: l.ProductID,
-			Name: l.Name, Slug: l.Slug, SellerID: l.SellerID, StoreName: l.StoreName, GstRateBps: l.GstRateBps, Hsn: l.Hsn, CommissionBps: l.CommissionBps,
-			Buyable: &yes, LotID: lot, Available: avail, Cover: l.Cover}, nil
-	}
 	switch {
 	case in.LaunchClaimID != nil:
-		c, err := q.GetClaimForUpdate(ctx, *in.LaunchClaimID)
-		if errors.Is(err, pgx.ErrNoRows) || (err == nil && c.AccountID != buyer) {
-			return source{}, httpx.ErrNotFound
-		}
+		u, err := launch.Claimed(ctx, q, *in.LaunchClaimID, buyer)
 		if err != nil {
 			return source{}, err
 		}
-		if c.Status != "HELD" || time.Now().After(c.HeldUntil) {
-			return source{}, ErrClaimGone
-		}
-		row, err := launchRow(c.LaunchID, true, c.Qty)
-		if err != nil {
-			return source{}, err
-		}
-		return source{rows: []store.CheckoutLinesRow{row}, launchID: &c.LaunchID, claim: &c, deal: true, key: "claim:" + c.ID.String()}, nil
+		return source{rows: launchRow(u), launchID: &u.LaunchID, claim: u.Claim, deal: true, key: "claim:" + u.Claim.String()}, nil
 	case in.LaunchID != nil:
 		if in.Qty < 1 || in.Qty > 10 {
 			return source{}, httpx.ErrValidation.WithDetail("Quantity must be 1 to 10")
 		}
-		l, err := q.GetLaunch(ctx, *in.LaunchID)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return source{}, httpx.ErrNotFound
-		}
+		u, err := launch.Normal(ctx, q, *in.LaunchID, in.Qty)
 		if err != nil {
 			return source{}, err
 		}
-		if l.Status != store.LaunchStatusNORMALONSALE {
-			return source{}, ErrLaunchState
-		}
-		row, err := launchRow(l.ID, false, in.Qty)
-		if err != nil {
-			return source{}, err
-		}
-		return source{rows: []store.CheckoutLinesRow{row}, launchID: &l.ID, key: "launch:" + l.ID.String() + ":" + strconv.Itoa(int(in.Qty))}, nil
+		return source{rows: launchRow(u), launchID: &u.LaunchID, key: "launch:" + u.LaunchID.String() + ":" + strconv.Itoa(int(in.Qty))}, nil
 	}
-	var cart store.Cart
-	var err error
-	if lock {
-		cart, err = q.LockCart(ctx, &buyer)
-	} else {
-		cart, err = q.GetCartByAccount(ctx, &buyer)
-	}
-	if errors.Is(err, pgx.ErrNoRows) {
+	id, err := cart.Of(ctx, q, buyer, lock)
+	if errors.Is(err, cart.ErrNone) {
 		return source{}, ErrCartEmpty
 	}
 	if err != nil {
 		return source{}, err
 	}
-	rows, err := q.CheckoutLines(ctx, cart.ID)
+	rows, err := q.CheckoutLines(ctx, id)
 	if err != nil {
 		return source{}, err
 	}
 	if len(rows) == 0 {
 		return source{}, ErrCartEmpty
 	}
-	return source{rows: rows, cartID: &cart.ID}, nil
+	return source{rows: rows, cartID: &id}, nil
+}
+
+// launchRow is an order line for launch units; it always comes on its own.
+func launchRow(u launch.Units) []store.CheckoutLinesRow {
+	yes := true
+	return []store.CheckoutLinesRow{{VariantID: u.VariantID, Qty: u.Qty, PricePaise: u.PricePaise, MrpPaise: u.MrpPaise, Attrs: u.Attrs, ProductID: u.ProductID,
+		Name: u.Name, Slug: u.Slug, SellerID: u.SellerID, StoreName: u.StoreName, GstRateBps: u.GstRateBps, Hsn: u.Hsn, CommissionBps: u.CommissionBps,
+		Buyable: &yes, LotID: u.LotID, Available: u.Available, Cover: u.Cover}}
 }
 
 func (s *Service) buyerOpts(ctx context.Context, q *store.Queries, buyer uuid.UUID, src source, electronsWanted int32) (opts, error) {
 	if electronsWanted < 0 {
 		return opts{}, ErrTooManyElectrons
 	}
-	bal, err := q.Balance(ctx, buyer)
+	available, err := electrons.Available(ctx, q, buyer)
 	if err != nil {
 		return opts{}, err
 	}
-	if electronsWanted > bal.Available {
+	if electronsWanted > available {
 		return opts{}, ErrTooManyElectrons
 	}
-	return opts{member: membership.IsMember(ctx, q, buyer), balance: bal.Available, electrons: electronsWanted, launchDeal: src.deal, claim: src.key}, nil
+	return opts{member: membership.IsMember(ctx, q, buyer), balance: available, electrons: electronsWanted, launchDeal: src.deal, claim: src.key}, nil
 }
 
 func checkMethod(m string) (string, error) {

@@ -18,11 +18,13 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/auth"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/catalogue"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/db"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/httpx"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/ratelimit"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/storage"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/stock"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/store"
 )
 
@@ -63,7 +65,7 @@ type Service struct {
 
 // requireSeller lets only approved sellers manage products.
 func (s *Service) requireSeller(ctx context.Context, q *store.Queries, sellerID uuid.UUID) error {
-	acc, err := q.GetAccount(ctx, sellerID)
+	acc, err := auth.Account(ctx, q, sellerID)
 	if err != nil {
 		return err
 	}
@@ -324,7 +326,7 @@ func (s *Service) SaveVariants(ctx context.Context, sellerID, productID uuid.UUI
 				return err
 			}
 			lotID, _ := uuid.NewV7()
-			if err := q.SetSellerStock(ctx, store.SetSellerStockParams{ID: lotID, VariantID: id, OwnerSellerID: sellerID, Quantity: v.Stock}); err != nil {
+			if err := stock.SetOnHand(ctx, q, store.SetSellerStockParams{ID: lotID, VariantID: id, OwnerSellerID: sellerID, Quantity: v.Stock}); err != nil {
 				if pgCode(err) == "23514" {
 					return ErrStockLow
 				}

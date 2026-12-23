@@ -22,9 +22,6 @@ FROM (SELECT DISTINCT check_name FROM synthetic_runs) c ORDER BY c.check_name;
 -- name: OpenIncidents :many
 SELECT * FROM incidents WHERE resolved_at IS NULL OR resolved_at > now() - interval '7 days' ORDER BY opened_at DESC LIMIT 50;
 
--- name: AdminIDs :many
-SELECT id FROM accounts WHERE role = 'ADMIN' AND status = 'ACTIVE';
-
 -- name: LedgerMismatches :many
 -- Accounts whose balance-moving ledger total differs from their available lots.
 SELECT a.account_id, a.ledger::int AS ledger, coalesce(l.avail, 0)::int AS available FROM
@@ -33,4 +30,3 @@ SELECT a.account_id, a.ledger::int AS ledger, coalesce(l.avail, 0)::int AS avail
 LEFT JOIN (SELECT account_id, sum(remaining) AS avail FROM electron_lots WHERE status IN ('AVAILABLE', 'EXHAUSTED') GROUP BY account_id) l
   ON l.account_id = a.account_id
 WHERE a.ledger <> coalesce(l.avail, 0);
-

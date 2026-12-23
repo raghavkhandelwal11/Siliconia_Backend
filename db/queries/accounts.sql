@@ -99,12 +99,26 @@ UPDATE otp_challenges SET attempts = attempts + 1 WHERE id = $1;
 -- name: ConsumeOTPChallenge :exec
 UPDATE otp_challenges SET consumed_at = now() WHERE id = $1;
 
--- name: InsertAudit :exec
-INSERT INTO audit_log (id, actor_id, acting_as_role, action, target_type, target_id, before, after, ip)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9);
-
 -- name: GetAdminSessionState :one
 -- Admin tokens are checked against the database on every request (assessment L1).
 SELECT a.role, a.status, s.revoked_at, s.expires_at, s.mfa_at, s.acting_role
 FROM sessions s JOIN accounts a ON a.id = s.account_id
 WHERE s.id = $1 AND s.account_id = $2;
+
+-- name: AdminIDs :many
+SELECT id FROM accounts WHERE role = 'ADMIN' AND status = 'ACTIVE';
+
+-- name: SetApproval :one
+-- Moves an account between approval states; the WHERE guards the allowed from-states.
+UPDATE accounts SET approval = $2, approval_reason = $3, version = version + 1
+WHERE id = $1 AND approval::text = ANY(@from_states::text[])
+RETURNING *;
+
+-- name: SetAccountApproval :exec
+UPDATE accounts SET approval = $2, approval_reason = $3 WHERE id = $1;
+
+-- name: SetAccountStatus :one
+UPDATE accounts SET status = $2, version = version + 1 WHERE id = $1 AND role <> 'ADMIN' RETURNING id, status;
+
+-- name: RevokeAccountSessions :exec
+UPDATE sessions SET revoked_at = now() WHERE account_id = $1 AND revoked_at IS NULL;

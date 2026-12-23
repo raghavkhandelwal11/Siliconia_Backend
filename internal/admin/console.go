@@ -14,6 +14,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/auth"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/catalogue"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/electrons"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/features"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/db"
@@ -34,15 +36,10 @@ func (s *Service) SetAccountStatus(ctx context.Context, admin, account uuid.UUID
 	}
 	return db.InTx(ctx, s.Pool, func(tx pgx.Tx) error {
 		q := s.Q.WithTx(tx)
-		if _, err := q.SetAccountStatus(ctx, store.SetAccountStatusParams{ID: account, Status: status}); errors.Is(err, pgx.ErrNoRows) {
+		if err := auth.SetSuspended(ctx, q, account, suspend); errors.Is(err, pgx.ErrNoRows) {
 			return httpx.ErrNotFound
 		} else if err != nil {
 			return err
-		}
-		if suspend {
-			if err := q.RevokeAccountSessions(ctx, account); err != nil {
-				return err
-			}
 		}
 		return audit(ctx, q, admin, "account."+strings.ToLower(status), "account", account.String(), nil, map[string]any{"reason": reason})
 	})
@@ -97,7 +94,7 @@ func (s *Service) SetCategoryRates(ctx context.Context, admin, id uuid.UUID, in 
 	err := db.InTx(ctx, s.Pool, func(tx pgx.Tx) error {
 		q := s.Q.WithTx(tx)
 		var err error
-		out, err = q.UpdateCategoryRates(ctx, store.UpdateCategoryRatesParams{ID: id, CommissionBps: in.CommissionBps, GstRateBps: in.GstRateBps, Hsn: in.Hsn})
+		out, err = catalogue.SetRates(ctx, q, store.UpdateCategoryRatesParams{ID: id, CommissionBps: in.CommissionBps, GstRateBps: in.GstRateBps, Hsn: in.Hsn})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return httpx.ErrNotFound
 		}

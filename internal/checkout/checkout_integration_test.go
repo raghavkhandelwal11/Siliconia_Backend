@@ -152,8 +152,10 @@ func setup(t *testing.T) *env {
 	pays.Hooks = map[string]payment.Hook{"ORDER": co.OnPayment, "MEMBERSHIP": mem.OnPayment, "RENEWAL": mem.OnPayment}
 	ord := &orders.Service{Pool: pool, Q: q, Payments: pays, Log: log}
 	ships.OnUndelivered = ord.OnUndelivered
+	ord.Tracking = shipping.Tracking
 	ret := &returns.Service{Pool: pool, Q: q, Payments: pays, Log: log}
 	ships.Returns = ret.OnTracking
+	ships.OnShipped = returns.ReplacementShipped
 	iss := &issues.Service{Pool: pool, Q: q, Log: log}
 	sent := &recorder{}
 	note := &notify.Service{Pool: pool, Q: q, Messenger: sent, PublicURL: "http://shop.test", Log: log,
@@ -967,6 +969,9 @@ func TestReplacementAndRejection(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.ships.Wait()
+	if d, err := e.ord.SellerDetail(e.ctx, seller, uuid.MustParse(repl["id"].(string))); err != nil || d.AWB == "" || d.ShipmentStatus == "" {
+		t.Fatalf("the seller sees no tracking number: %+v %v", d.SellerOrder, err)
+	}
 	_, mine := b.do("GET", "/returns", nil, false)
 	if got := mine["items"].([]any)[0].(map[string]any); got["status"] != "REPLACEMENT_SHIPPED" {
 		t.Fatalf("replacement shipped: %v", got)

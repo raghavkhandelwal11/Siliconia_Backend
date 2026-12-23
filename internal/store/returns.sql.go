@@ -58,66 +58,6 @@ func (q *Queries) CompleteReturn(ctx context.Context, arg CompleteReturnParams) 
 	return i, err
 }
 
-const copyItemAsReplacement = `-- name: CopyItemAsReplacement :exec
-INSERT INTO order_items (id, sub_order_id, variant_id, lot_id, price_type, product_name, product_slug, variant_attrs, cover_key,
-  qty, unit_mrp_paise, unit_price_paise, line_total_paise, gst_rate_bps, hsn, commission_bps)
-SELECT $1::uuid, $2::uuid, src.variant_id, src.lot_id, src.price_type, src.product_name, src.product_slug,
-  src.variant_attrs, src.cover_key, src.qty, src.unit_mrp_paise, 0, 0, src.gst_rate_bps, src.hsn, 0
-FROM order_items src WHERE src.id = $3::uuid
-`
-
-type CopyItemAsReplacementParams struct {
-	NewID      uuid.UUID `json:"newId"`
-	SubOrderID uuid.UUID `json:"subOrderId"`
-	ItemID     uuid.UUID `json:"itemId"`
-}
-
-// The replacement unit ships at zero value; tax was charged on the original.
-func (q *Queries) CopyItemAsReplacement(ctx context.Context, arg CopyItemAsReplacementParams) error {
-	_, err := q.db.Exec(ctx, copyItemAsReplacement, arg.NewID, arg.SubOrderID, arg.ItemID)
-	return err
-}
-
-const createReplacementSubOrder = `-- name: CreateReplacementSubOrder :one
-INSERT INTO sub_orders (id, order_id, seller_id, status, subtotal_paise, replaces_item_id)
-VALUES ($1, $2, $3, 'CONFIRMED', 0, $4) RETURNING id, order_id, seller_id, status, subtotal_paise, invoice_no, delivered_at, return_window_ends_at, settled_at, version, cod_collected_paise, cancel_reason, cancelled_by, invoiced_at, replaces_item_id
-`
-
-type CreateReplacementSubOrderParams struct {
-	ID             uuid.UUID  `json:"id"`
-	OrderID        uuid.UUID  `json:"orderId"`
-	SellerID       uuid.UUID  `json:"sellerId"`
-	ReplacesItemID *uuid.UUID `json:"replacesItemId"`
-}
-
-func (q *Queries) CreateReplacementSubOrder(ctx context.Context, arg CreateReplacementSubOrderParams) (SubOrder, error) {
-	row := q.db.QueryRow(ctx, createReplacementSubOrder,
-		arg.ID,
-		arg.OrderID,
-		arg.SellerID,
-		arg.ReplacesItemID,
-	)
-	var i SubOrder
-	err := row.Scan(
-		&i.ID,
-		&i.OrderID,
-		&i.SellerID,
-		&i.Status,
-		&i.SubtotalPaise,
-		&i.InvoiceNo,
-		&i.DeliveredAt,
-		&i.ReturnWindowEndsAt,
-		&i.SettledAt,
-		&i.Version,
-		&i.CodCollectedPaise,
-		&i.CancelReason,
-		&i.CancelledBy,
-		&i.InvoicedAt,
-		&i.ReplacesItemID,
-	)
-	return i, err
-}
-
 const createReturn = `-- name: CreateReturn :one
 INSERT INTO return_requests (id, number, order_item_id, sub_order_id, buyer_id, seller_id, type, reason, note, status)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'REQUESTED')
@@ -290,24 +230,6 @@ func (q *Queries) GetReturnForUpdate(ctx context.Context, id uuid.UUID) (ReturnR
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
-	return i, err
-}
-
-const getSellerPickup = `-- name: GetSellerPickup :one
-SELECT sp.store_name, sp.pickup_address, a.phone_e164 FROM seller_profiles sp JOIN accounts a ON a.id = sp.account_id
-WHERE sp.account_id = $1
-`
-
-type GetSellerPickupRow struct {
-	StoreName     string  `json:"storeName"`
-	PickupAddress []byte  `json:"pickupAddress"`
-	PhoneE164     *string `json:"phoneE164"`
-}
-
-func (q *Queries) GetSellerPickup(ctx context.Context, accountID uuid.UUID) (GetSellerPickupRow, error) {
-	row := q.db.QueryRow(ctx, getSellerPickup, accountID)
-	var i GetSellerPickupRow
-	err := row.Scan(&i.StoreName, &i.PickupAddress, &i.PhoneE164)
 	return i, err
 }
 
@@ -608,20 +530,6 @@ func (q *Queries) ScheduleReturnPickup(ctx context.Context, arg ScheduleReturnPi
 		&i.UpdatedAt,
 	)
 	return i, err
-}
-
-const setOrderItemStatus = `-- name: SetOrderItemStatus :exec
-UPDATE order_items SET status = $2 WHERE id = $1
-`
-
-type SetOrderItemStatusParams struct {
-	ID     uuid.UUID `json:"id"`
-	Status string    `json:"status"`
-}
-
-func (q *Queries) SetOrderItemStatus(ctx context.Context, arg SetOrderItemStatusParams) error {
-	_, err := q.db.Exec(ctx, setOrderItemStatus, arg.ID, arg.Status)
-	return err
 }
 
 const setReturnStatus = `-- name: SetReturnStatus :one

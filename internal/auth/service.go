@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/hmac"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -18,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/audit"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/crypto"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/db"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/httpx"
@@ -535,14 +535,8 @@ func (s *Service) SwitchRole(ctx context.Context, c Claims, to *Role, m Meta) (T
 		if err := q.SetSessionActingRole(ctx, store.SetSessionActingRoleParams{ID: c.SessionID, ActingRole: col}); err != nil {
 			return err
 		}
-		after, _ := json.Marshal(map[string]any{"actingRole": col.AccountRole, "active": col.Valid})
-		before, _ := json.Marshal(map[string]any{"actingRole": c.Acting})
-		auditID, _ := uuid.NewV7()
-		actor := acc.ID
-		return q.InsertAudit(ctx, store.InsertAuditParams{
-			ID: auditID, ActorID: &actor, Action: "admin.role_switch", TargetType: "session",
-			TargetID: c.SessionID.String(), Before: before, After: after, Ip: parseIP(m.IP),
-		})
+		return audit.Record(ctx, q, audit.Entry{Actor: acc.ID, Action: "admin.role_switch", TargetType: "session", TargetID: c.SessionID.String(),
+			Before: map[string]any{"actingRole": c.Acting}, After: map[string]any{"actingRole": col.AccountRole, "active": col.Valid}, IP: parseIP(m.IP)})
 	})
 	if err != nil {
 		return Tokens{}, err

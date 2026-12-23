@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/webhooks"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/provider/messaging"
-	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/store"
 )
 
 // alert emails a person when an incident opens and when it is over. The
@@ -28,12 +28,12 @@ func (s *Service) alert(ctx context.Context, topic, eventID string, payload []by
 		m.Subject = "[Siliconics] Recovered: " + p.Check
 		m.Body = fmt.Sprintf("The check \"%s\" is passing again on %s.", p.Check, s.PublicURL)
 	}
-	first, err := s.Q.ClaimAlert(ctx, store.ClaimAlertParams{Provider: "alert-email", EventID: eventID})
-	if err != nil || first == 0 {
+	first, err := webhooks.Claim(ctx, s.Q, "alert-email", eventID)
+	if err != nil || !first {
 		return err
 	}
 	if _, err := s.Alerts.Send(ctx, m); err != nil {
-		if rerr := s.Q.ReleaseAlert(ctx, store.ReleaseAlertParams{Provider: "alert-email", EventID: eventID}); rerr != nil {
+		if rerr := webhooks.Release(ctx, s.Q, "alert-email", eventID); rerr != nil {
 			s.Log.Warn("alert email release", "err", rerr)
 		}
 		return fmt.Errorf("alert email: %w", err) // the queue tries again

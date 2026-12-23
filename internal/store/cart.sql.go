@@ -107,6 +107,15 @@ func (q *Queries) CartLines(ctx context.Context, cartID uuid.UUID) ([]CartLinesR
 	return items, nil
 }
 
+const clearCart = `-- name: ClearCart :exec
+DELETE FROM cart_items WHERE cart_id = $1
+`
+
+func (q *Queries) ClearCart(ctx context.Context, cartID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, clearCart, cartID)
+	return err
+}
+
 const createCart = `-- name: CreateCart :one
 INSERT INTO carts (id, account_id, device_id) VALUES ($1, $2, $3)
 ON CONFLICT DO NOTHING
@@ -245,6 +254,23 @@ func (q *Queries) ListCartItems(ctx context.Context, cartID uuid.UUID) ([]CartIt
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockCart = `-- name: LockCart :one
+SELECT id, account_id, device_id, created_at, updated_at FROM carts WHERE account_id = $1 FOR UPDATE
+`
+
+func (q *Queries) LockCart(ctx context.Context, accountID *uuid.UUID) (Cart, error) {
+	row := q.db.QueryRow(ctx, lockCart, accountID)
+	var i Cart
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.DeviceID,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
 }
 
 const removeWishlist = `-- name: RemoveWishlist :exec

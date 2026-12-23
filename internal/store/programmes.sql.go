@@ -302,49 +302,6 @@ func (q *Queries) CreateDemo(ctx context.Context, arg CreateDemoParams) (DemoReq
 	return i, err
 }
 
-const createDemoShipment = `-- name: CreateDemoShipment :one
-INSERT INTO shipments (id, demo_request_id, kind, ref, provider, awb, status, eta) VALUES ($1, $2, 'DEMO', $3, $4, $5, $6, $7) RETURNING id, sub_order_id, kind, ref, provider, awb, status, eta, cod_amount_paise, last_event_at, created_at, updated_at, demo_request_id
-`
-
-type CreateDemoShipmentParams struct {
-	ID            uuid.UUID  `json:"id"`
-	DemoRequestID *uuid.UUID `json:"demoRequestId"`
-	Ref           string     `json:"ref"`
-	Provider      string     `json:"provider"`
-	Awb           string     `json:"awb"`
-	Status        string     `json:"status"`
-	Eta           *time.Time `json:"eta"`
-}
-
-func (q *Queries) CreateDemoShipment(ctx context.Context, arg CreateDemoShipmentParams) (Shipment, error) {
-	row := q.db.QueryRow(ctx, createDemoShipment,
-		arg.ID,
-		arg.DemoRequestID,
-		arg.Ref,
-		arg.Provider,
-		arg.Awb,
-		arg.Status,
-		arg.Eta,
-	)
-	var i Shipment
-	err := row.Scan(
-		&i.ID,
-		&i.SubOrderID,
-		&i.Kind,
-		&i.Ref,
-		&i.Provider,
-		&i.Awb,
-		&i.Status,
-		&i.Eta,
-		&i.CodAmountPaise,
-		&i.LastEventAt,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.DemoRequestID,
-	)
-	return i, err
-}
-
 const creatorEarnings = `-- name: CreatorEarnings :many
 SELECT p.period, pr.name AS product_name, s.verified_agrees, s.share FROM pool_settlements s
 JOIN reward_pools p ON p.id = s.pool_id JOIN products pr ON pr.id = p.product_id
@@ -1169,21 +1126,6 @@ func (q *Queries) PromoterRewardsForItems(ctx context.Context, itemIds []uuid.UU
 		return nil, err
 	}
 	return items, nil
-}
-
-const setAccountApproval = `-- name: SetAccountApproval :exec
-UPDATE accounts SET approval = $2, approval_reason = $3 WHERE id = $1
-`
-
-type SetAccountApprovalParams struct {
-	ID             uuid.UUID      `json:"id"`
-	Approval       ApprovalStatus `json:"approval"`
-	ApprovalReason *string        `json:"approvalReason"`
-}
-
-func (q *Queries) SetAccountApproval(ctx context.Context, arg SetAccountApprovalParams) error {
-	_, err := q.db.Exec(ctx, setAccountApproval, arg.ID, arg.Approval, arg.ApprovalReason)
-	return err
 }
 
 const setCashoutBatched = `-- name: SetCashoutBatched :exec

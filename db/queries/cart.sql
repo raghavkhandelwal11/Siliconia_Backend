@@ -76,3 +76,9 @@ DELETE FROM wishlist_items WHERE account_id = $1 AND variant_id = $2;
 
 -- name: WishlistHas :many
 SELECT variant_id FROM wishlist_items WHERE account_id = $1 AND variant_id = ANY(@ids::uuid[]);
+
+-- name: LockCart :one
+SELECT * FROM carts WHERE account_id = $1 FOR UPDATE;
+
+-- name: ClearCart :exec
+DELETE FROM cart_items WHERE cart_id = $1;

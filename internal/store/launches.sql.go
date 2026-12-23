@@ -207,46 +207,6 @@ func (q *Queries) CreateLaunch(ctx context.Context, arg CreateLaunchParams) (Lau
 	return i, err
 }
 
-const createLaunchLot = `-- name: CreateLaunchLot :one
-INSERT INTO inventory_lots (id, variant_id, owner_seller_id, kind, launch_id, quantity, unit_cost_paise)
-VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id, variant_id, owner_seller_id, kind, launch_id, quantity, reserved, sold, unit_cost_paise
-`
-
-type CreateLaunchLotParams struct {
-	ID            uuid.UUID  `json:"id"`
-	VariantID     uuid.UUID  `json:"variantId"`
-	OwnerSellerID uuid.UUID  `json:"ownerSellerId"`
-	Kind          LotKind    `json:"kind"`
-	LaunchID      *uuid.UUID `json:"launchId"`
-	Quantity      int32      `json:"quantity"`
-	UnitCostPaise *int64     `json:"unitCostPaise"`
-}
-
-func (q *Queries) CreateLaunchLot(ctx context.Context, arg CreateLaunchLotParams) (InventoryLot, error) {
-	row := q.db.QueryRow(ctx, createLaunchLot,
-		arg.ID,
-		arg.VariantID,
-		arg.OwnerSellerID,
-		arg.Kind,
-		arg.LaunchID,
-		arg.Quantity,
-		arg.UnitCostPaise,
-	)
-	var i InventoryLot
-	err := row.Scan(
-		&i.ID,
-		&i.VariantID,
-		&i.OwnerSellerID,
-		&i.Kind,
-		&i.LaunchID,
-		&i.Quantity,
-		&i.Reserved,
-		&i.Sold,
-		&i.UnitCostPaise,
-	)
-	return i, err
-}
-
 const ensureMemberCounter = `-- name: EnsureMemberCounter :exec
 INSERT INTO launch_member_counters (launch_id, account_id) VALUES ($1, $2) ON CONFLICT DO NOTHING
 `

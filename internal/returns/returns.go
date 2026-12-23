@@ -18,12 +18,16 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/electrons"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/orders"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/payment"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/db"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/httpx"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/ids"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/outbox"
 	provider "github.com/raghavkhandelwal11/Siliconia_Backend/internal/provider/shipping"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/seller"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/shipping"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/stock"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/store"
 )
 
@@ -198,12 +202,8 @@ func (s *Service) SellerList(ctx context.Context, seller uuid.UUID, status strin
 	return out, nil
 }
 
-type address struct {
-	Name, Phone, Line1, Line2, City, State, Pincode string
-}
-
 // Decide approves (booking the courier pickup) or rejects a return.
-func (s *Service) Decide(ctx context.Context, seller, id uuid.UUID, approve bool, reason string) error {
+func (s *Service) Decide(ctx context.Context, sellerID, id uuid.UUID, approve bool, reason string) error {
 	reason = strings.TrimSpace(reason)
 	if !approve && (len([]rune(reason)) < 3 || len([]rune(reason)) > 300) {
 		return httpx.ErrValidation.WithDetail("Tell the buyer why (3 to 300 characters)")
@@ -211,7 +211,7 @@ func (s *Service) Decide(ctx context.Context, seller, id uuid.UUID, approve bool
 	return db.InTx(ctx, s.Pool, func(tx pgx.Tx) error {
 		q := s.Q.WithTx(tx)
 		r, err := q.GetReturnForUpdate(ctx, id)
-		if errors.Is(err, pgx.ErrNoRows) || (err == nil && r.SellerID != seller) {
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && r.SellerID != sellerID) {
 			return httpx.ErrNotFound
 		}
 		if err != nil {
@@ -226,49 +226,33 @@ func (s *Service) Decide(ctx context.Context, seller, id uuid.UUID, approve bool
 			}
 			return s.event(ctx, tx, r)
 		}
-		pickup, err := q.GetSellerPickup(ctx, seller)
+		to, err := seller.PickupOf(ctx, q, sellerID)
 		if err != nil {
 			return err
 		}
-		var to struct{ Line1, Line2, City, State, Pincode, Phone string }
-		if len(pickup.PickupAddress) == 0 || json.Unmarshal(pickup.PickupAddress, &to) != nil || to.Pincode == "" {
+		if !to.Known() {
 			return ErrNoPickup
 		}
-		if to.Phone == "" && pickup.PhoneE164 != nil {
-			to.Phone = *pickup.PhoneE164
-		}
-		so, err := q.GetSubOrder(ctx, r.SubOrderID)
+		from, err := orders.DeliveredTo(ctx, q, r.SubOrderID)
 		if err != nil {
 			return err
 		}
-		o, err := q.GetOrder(ctx, so.OrderID)
-		if err != nil {
-			return err
-		}
-		var from address
-		_ = json.Unmarshal(o.Address, &from)
 		pctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
 		booked, err := s.Courier.CreateShipment(pctx, provider.ShipmentRequest{
 			Ref: r.ID.String(), Kind: provider.Return,
 			From: provider.Address{Name: from.Name, Phone: from.Phone, Line1: from.Line1, Line2: from.Line2, City: from.City, State: from.State, Pincode: from.Pincode},
-			To:   provider.Address{Name: pickup.StoreName, Phone: to.Phone, Line1: to.Line1, Line2: to.Line2, City: to.City, State: to.State, Pincode: to.Pincode},
+			To:   provider.Address{Name: to.StoreName, Phone: to.Phone, Line1: to.Line1, Line2: to.Line2, City: to.City, State: to.State, Pincode: to.Pincode},
 		})
 		if err != nil {
 			s.Log.Error("return pickup", "err", err)
 			return ErrCourier
 		}
-		shipID, _ := uuid.NewV7()
-		var eta *time.Time
-		if !booked.ETA.IsZero() {
-			eta = &booked.ETA
-		}
-		sh, err := q.CreateShipment(ctx, store.CreateShipmentParams{ID: shipID, SubOrderID: &r.SubOrderID, Kind: provider.Return, Ref: r.ID.String(),
-			Provider: s.Courier.Name(), Awb: booked.AWB, Status: booked.Status, Eta: eta})
+		shipment, err := shipping.SaveReturn(ctx, q, r.SubOrderID, r.ID.String(), s.Courier.Name(), booked)
 		if err != nil {
 			return err
 		}
-		if r, err = q.ScheduleReturnPickup(ctx, store.ScheduleReturnPickupParams{ID: id, PickupShipmentID: &sh.ID}); err != nil {
+		if r, err = q.ScheduleReturnPickup(ctx, store.ScheduleReturnPickupParams{ID: id, PickupShipmentID: &shipment}); err != nil {
 			return err
 		}
 		return s.event(ctx, tx, r)
@@ -308,31 +292,24 @@ func (s *Service) receive(ctx context.Context, tx pgx.Tx, q *store.Queries, r st
 		return nil, err
 	}
 	if restockable[r.Reason] {
-		if err := q.ReturnSoldStock(ctx, store.ReturnSoldStockParams{ID: it.LotID, Qty: it.Qty}); err != nil {
+		if err := stock.Restock(ctx, q, it.LotID, it.Qty); err != nil {
 			return nil, err
 		}
 	}
-	if err := q.SetActor(ctx, store.SetActorParams{Actor: "SYSTEM", Note: "Replacement for return " + r.Number}); err != nil {
+	if err := orders.ActAs(ctx, q, "SYSTEM", "Replacement for return "+r.Number); err != nil {
 		return nil, err
 	}
 
 	fallback := false
 	if r.Type == "REPLACE" {
-		_, err := q.ReserveStock(ctx, store.ReserveStockParams{ID: it.LotID, Qty: it.Qty})
+		err := stock.Reserve(ctx, q, it.LotID, it.Qty)
 		switch {
 		case err == nil:
-			if err := q.CommitReservedStock(ctx, store.CommitReservedStockParams{ID: it.LotID, Qty: it.Qty}); err != nil {
+			if err := stock.Sell(ctx, q, it.LotID, it.Qty); err != nil {
 				return nil, err
 			}
-			subID := ids.New()
-			if _, err := q.CreateReplacementSubOrder(ctx, store.CreateReplacementSubOrderParams{ID: subID, OrderID: it.OrderID, SellerID: it.SellerID, ReplacesItemID: &it.ID}); err != nil {
-				return nil, err
-			}
-			newItem := ids.New()
-			if err := q.CopyItemAsReplacement(ctx, store.CopyItemAsReplacementParams{NewID: newItem, SubOrderID: subID, ItemID: it.ID}); err != nil {
-				return nil, err
-			}
-			if err := q.SetOrderItemStatus(ctx, store.SetOrderItemStatusParams{ID: it.ID, Status: "REPLACED"}); err != nil {
+			subID, err := orders.Replace(ctx, q, it.OrderID, it.SellerID, it.ID)
+			if err != nil {
 				return nil, err
 			}
 			if r, err = q.CompleteReturn(ctx, store.CompleteReturnParams{ID: r.ID, ToStatus: "RECEIVED", OutcomeNote: "Replacement on its way",
@@ -344,14 +321,14 @@ func (s *Service) receive(ctx context.Context, tx pgx.Tx, q *store.Queries, r st
 				return nil, err
 			}
 			return nil, s.event(ctx, tx, r)
-		case errors.Is(err, pgx.ErrNoRows):
+		case errors.Is(err, stock.ErrOut):
 			fallback = true // no stock to replace: refund instead
 		default:
 			return nil, err
 		}
 	}
 
-	if err := q.SetOrderItemStatus(ctx, store.SetOrderItemStatusParams{ID: it.ID, Status: "RETURNED"}); err != nil {
+	if err := orders.Returned(ctx, q, it.ID); err != nil {
 		return nil, err
 	}
 	if err := electrons.ReverseItem(ctx, q, it.BuyerID, it.ID); err != nil {

@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/orders"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/db"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/httpx"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/ids"
@@ -97,7 +98,7 @@ func (s *Service) Create(ctx context.Context, buyer uuid.UUID, in Raise) (Issue,
 	var id uuid.UUID
 	err = db.InTx(ctx, s.Pool, func(tx pgx.Tx) error {
 		q := s.Q.WithTx(tx)
-		o, err := q.GetOrder(ctx, in.OrderID)
+		o, err := orders.Get(ctx, q, in.OrderID)
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && (o.BuyerID != buyer || o.Status == "PENDING_PAYMENT" || o.Status == "EXPIRED")) {
 			return httpx.ErrValidation.WithDetail("Choose one of your orders")
 		}
@@ -105,7 +106,7 @@ func (s *Service) Create(ctx context.Context, buyer uuid.UUID, in Raise) (Issue,
 			return err
 		}
 		if in.OrderItemID != nil {
-			items, err := q.ListOrderItems(ctx, o.ID)
+			items, err := orders.ItemsOf(ctx, q, o.ID)
 			if err != nil {
 				return err
 			}

@@ -76,18 +76,15 @@ func (s *Service) Get(ctx context.Context, sellerID, productID uuid.UUID) (View,
 	if err != nil {
 		return View{}, err
 	}
-	cat, err := s.Q.GetCategory(ctx, p.CategoryID)
+	cat, err := catalogue.Get(ctx, s.Q, p.CategoryID)
 	if err != nil {
 		return View{}, err
 	}
 	ref := CategoryRef{ID: cat.ID, Slug: cat.Slug, Name: cat.Name}
-	if cat.ParentID != nil {
-		if parent, err := s.Q.GetCategory(ctx, *cat.ParentID); err == nil {
-			ref.ParentName, ref.ParentIcon = parent.Name, parent.Icon
-		}
+	if cat.Parent != nil {
+		ref.ParentName, ref.ParentIcon = cat.Parent.Name, cat.Parent.Icon
 	}
-	var schema catalogue.SpecSchema
-	_ = json.Unmarshal(cat.SpecSchema, &schema)
+	schema := cat.Schema()
 	if schema.Fields == nil {
 		schema.Fields = []catalogue.SpecField{}
 	}

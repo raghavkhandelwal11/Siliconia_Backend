@@ -2,7 +2,6 @@ package search
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"log/slog"
 	"slices"
@@ -460,38 +459,21 @@ func specFacets(schema catalogue.SpecSchema, counts map[string]map[string]int64,
 // category resolves a slug to the IDs to list (a top-level category lists
 // its sub-categories) and, for a sub-category, its spec schema.
 func (s *Service) category(ctx context.Context, slug string) (*CategoryInfo, []uuid.UUID, *catalogue.SpecSchema, error) {
-	c, err := s.Q.GetCategoryBySlug(ctx, slug)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, nil, nil, httpx.ErrNotFound
+	c, err := catalogue.BySlug(ctx, s.Q, slug)
+	if err != nil {
+		return nil, nil, nil, err
 	}
+	in, err := catalogue.Within(ctx, s.Q, c)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 	info := &CategoryInfo{Slug: c.Slug, Name: c.Name, Icon: c.Icon}
-	if c.ParentID != nil {
-		parent, err := s.Q.GetCategory(ctx, *c.ParentID)
-		if err != nil {
-			return nil, nil, nil, err
-		}
-		if parent.Status != "ACTIVE" {
-			return nil, nil, nil, httpx.ErrNotFound
-		}
-		info.ParentSlug, info.ParentName, info.Icon = parent.Slug, parent.Name, parent.Icon
-		var schema catalogue.SpecSchema
-		_ = json.Unmarshal(c.SpecSchema, &schema)
-		return info, []uuid.UUID{c.ID}, &schema, nil
+	if c.Parent == nil {
+		return info, in, nil, nil
 	}
-	all, err := s.Q.ListActiveCategories(ctx)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	ids := []uuid.UUID{}
-	for _, x := range all {
-		if x.ParentID != nil && *x.ParentID == c.ID {
-			ids = append(ids, x.ID)
-		}
-	}
-	return info, ids, nil, nil
+	info.ParentSlug, info.ParentName, info.Icon = c.Parent.Slug, c.Parent.Name, c.Parent.Icon
+	schema := c.Schema()
+	return info, in, &schema, nil
 }
 
 func fieldOf(schema *catalogue.SpecSchema, key string) catalogue.SpecField {

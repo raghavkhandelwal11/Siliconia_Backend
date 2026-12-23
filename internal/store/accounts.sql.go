@@ -13,6 +13,30 @@ import (
 	"github.com/google/uuid"
 )
 
+const adminIDs = `-- name: AdminIDs :many
+SELECT id FROM accounts WHERE role = 'ADMIN' AND status = 'ACTIVE'
+`
+
+func (q *Queries) AdminIDs(ctx context.Context) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, adminIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const confirmTOTP = `-- name: ConfirmTOTP :exec
 UPDATE accounts SET totp_confirmed_at = now(), totp_setup_hash = NULL, totp_setup_expires_at = NULL
 WHERE id = $1 AND totp_confirmed_at IS NULL
@@ -423,38 +447,6 @@ func (q *Queries) IncrementOTPAttempts(ctx context.Context, id uuid.UUID) error 
 	return err
 }
 
-const insertAudit = `-- name: InsertAudit :exec
-INSERT INTO audit_log (id, actor_id, acting_as_role, action, target_type, target_id, before, after, ip)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-`
-
-type InsertAuditParams struct {
-	ID           uuid.UUID   `json:"id"`
-	ActorID      *uuid.UUID  `json:"actorId"`
-	ActingAsRole *string     `json:"actingAsRole"`
-	Action       string      `json:"action"`
-	TargetType   string      `json:"targetType"`
-	TargetID     string      `json:"targetId"`
-	Before       []byte      `json:"before"`
-	After        []byte      `json:"after"`
-	Ip           *netip.Addr `json:"ip"`
-}
-
-func (q *Queries) InsertAudit(ctx context.Context, arg InsertAuditParams) error {
-	_, err := q.db.Exec(ctx, insertAudit,
-		arg.ID,
-		arg.ActorID,
-		arg.ActingAsRole,
-		arg.Action,
-		arg.TargetType,
-		arg.TargetID,
-		arg.Before,
-		arg.After,
-		arg.Ip,
-	)
-	return err
-}
-
 const listActiveSessions = `-- name: ListActiveSessions :many
 SELECT id, account_id, family_id, refresh_hash, prev_refresh_hash, user_agent, ip, mfa_at, acting_role, created_at, last_used_at, expires_at, revoked_at FROM sessions
 WHERE account_id = $1 AND revoked_at IS NULL AND expires_at > now()
@@ -493,6 +485,15 @@ func (q *Queries) ListActiveSessions(ctx context.Context, accountID uuid.UUID) (
 		return nil, err
 	}
 	return items, nil
+}
+
+const revokeAccountSessions = `-- name: RevokeAccountSessions :exec
+UPDATE sessions SET revoked_at = now() WHERE account_id = $1 AND revoked_at IS NULL
+`
+
+func (q *Queries) RevokeAccountSessions(ctx context.Context, accountID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, revokeAccountSessions, accountID)
+	return err
 }
 
 const revokeFamily = `-- name: RevokeFamily :many
@@ -563,6 +564,87 @@ func (q *Queries) RotateSession(ctx context.Context, arg RotateSessionParams) (S
 		&i.LastUsedAt,
 		&i.ExpiresAt,
 		&i.RevokedAt,
+	)
+	return i, err
+}
+
+const setAccountApproval = `-- name: SetAccountApproval :exec
+UPDATE accounts SET approval = $2, approval_reason = $3 WHERE id = $1
+`
+
+type SetAccountApprovalParams struct {
+	ID             uuid.UUID      `json:"id"`
+	Approval       ApprovalStatus `json:"approval"`
+	ApprovalReason *string        `json:"approvalReason"`
+}
+
+func (q *Queries) SetAccountApproval(ctx context.Context, arg SetAccountApprovalParams) error {
+	_, err := q.db.Exec(ctx, setAccountApproval, arg.ID, arg.Approval, arg.ApprovalReason)
+	return err
+}
+
+const setAccountStatus = `-- name: SetAccountStatus :one
+UPDATE accounts SET status = $2, version = version + 1 WHERE id = $1 AND role <> 'ADMIN' RETURNING id, status
+`
+
+type SetAccountStatusParams struct {
+	ID     uuid.UUID `json:"id"`
+	Status string    `json:"status"`
+}
+
+type SetAccountStatusRow struct {
+	ID     uuid.UUID `json:"id"`
+	Status string    `json:"status"`
+}
+
+func (q *Queries) SetAccountStatus(ctx context.Context, arg SetAccountStatusParams) (SetAccountStatusRow, error) {
+	row := q.db.QueryRow(ctx, setAccountStatus, arg.ID, arg.Status)
+	var i SetAccountStatusRow
+	err := row.Scan(&i.ID, &i.Status)
+	return i, err
+}
+
+const setApproval = `-- name: SetApproval :one
+UPDATE accounts SET approval = $2, approval_reason = $3, version = version + 1
+WHERE id = $1 AND approval::text = ANY($4::text[])
+RETURNING id, role, phone_e164, phone_verified_at, google_sub, email, name, status, approval, approval_reason, totp_secret_enc, totp_confirmed_at, is_synthetic, created_at, version, totp_setup_hash, totp_setup_expires_at, totp_last_step
+`
+
+type SetApprovalParams struct {
+	ID             uuid.UUID      `json:"id"`
+	Approval       ApprovalStatus `json:"approval"`
+	ApprovalReason *string        `json:"approvalReason"`
+	FromStates     []string       `json:"fromStates"`
+}
+
+// Moves an account between approval states; the WHERE guards the allowed from-states.
+func (q *Queries) SetApproval(ctx context.Context, arg SetApprovalParams) (Account, error) {
+	row := q.db.QueryRow(ctx, setApproval,
+		arg.ID,
+		arg.Approval,
+		arg.ApprovalReason,
+		arg.FromStates,
+	)
+	var i Account
+	err := row.Scan(
+		&i.ID,
+		&i.Role,
+		&i.PhoneE164,
+		&i.PhoneVerifiedAt,
+		&i.GoogleSub,
+		&i.Email,
+		&i.Name,
+		&i.Status,
+		&i.Approval,
+		&i.ApprovalReason,
+		&i.TotpSecretEnc,
+		&i.TotpConfirmedAt,
+		&i.IsSynthetic,
+		&i.CreatedAt,
+		&i.Version,
+		&i.TotpSetupHash,
+		&i.TotpSetupExpiresAt,
+		&i.TotpLastStep,
 	)
 	return i, err
 }

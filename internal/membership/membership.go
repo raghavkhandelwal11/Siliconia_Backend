@@ -91,7 +91,7 @@ func (s *Service) Get(ctx context.Context, account uuid.UUID) (View, error) {
 		}
 	}
 	if p, err := s.Q.PendingPurchase(ctx, account); err == nil && p.PaymentID != nil {
-		if pay, err := s.Q.GetPayment(ctx, *p.PaymentID); err == nil && pay.CheckoutUrl != nil && pay.Status != "CAPTURED" {
+		if pay, err := payment.Get(ctx, s.Q, *p.PaymentID); err == nil && pay.CheckoutUrl != nil && pay.Status != "CAPTURED" {
 			v.Pending = &Checkout{PurchaseID: p.ID, CheckoutURL: *pay.CheckoutUrl, Status: "PENDING_PAYMENT"}
 		}
 	}

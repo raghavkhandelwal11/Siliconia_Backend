@@ -20,9 +20,6 @@ SELECT * FROM sub_orders WHERE id = $1 FOR UPDATE;
 -- name: SetOrderItemsStatus :exec
 UPDATE order_items SET status = $2 WHERE sub_order_id = $1 AND status = 'ACTIVE';
 
--- name: ReturnSoldStock :exec
-UPDATE inventory_lots SET sold = sold - @qty::int WHERE id = @id AND sold >= @qty::int;
-
 -- name: ListSubOrderItems :many
 SELECT * FROM order_items WHERE sub_order_id = $1 ORDER BY id;
 
@@ -55,8 +52,44 @@ JOIN orders o ON o.id = s.order_id
 JOIN seller_profiles sp ON sp.account_id = s.seller_id
 WHERE s.id = $1;
 
--- name: NextInvoiceNumber :one
-UPDATE seller_profiles SET invoice_counter = invoice_counter + 1 WHERE account_id = $1 RETURNING invoice_counter;
-
 -- name: SetInvoice :exec
 UPDATE sub_orders SET invoice_no = $2, invoiced_at = now() WHERE id = $1 AND invoice_no IS NULL;
+
+-- name: GetOrder :one
+SELECT * FROM orders WHERE id = $1;
+
+-- name: ListOrderItems :many
+SELECT i.* FROM order_items i JOIN sub_orders s ON s.id = i.sub_order_id WHERE s.order_id = $1 ORDER BY i.id;
+
+-- name: ListSubOrders :many
+SELECT s.*, sp.store_name FROM sub_orders s JOIN seller_profiles sp ON sp.account_id = s.seller_id
+WHERE s.order_id = $1 ORDER BY sp.store_name, s.replaces_item_id IS NOT NULL, s.id;
+
+-- name: GetSubOrder :one
+SELECT * FROM sub_orders WHERE id = $1;
+
+-- name: SetSubOrderStatus :one
+UPDATE sub_orders SET status = $2, version = version + 1 WHERE id = $1 RETURNING *;
+
+-- name: MarkSubOrderDelivered :one
+UPDATE sub_orders SET status = 'DELIVERED', delivered_at = @delivered_at, return_window_ends_at = @return_window_ends_at,
+  cod_collected_paise = @cod_collected_paise, version = version + 1
+WHERE id = @id RETURNING *;
+
+-- name: SetOrderItemStatus :exec
+UPDATE order_items SET status = $2 WHERE id = $1;
+
+-- name: CreateReplacementSubOrder :one
+INSERT INTO sub_orders (id, order_id, seller_id, status, subtotal_paise, replaces_item_id)
+VALUES ($1, $2, $3, 'CONFIRMED', 0, $4) RETURNING *;
+
+-- name: CopyItemAsReplacement :exec
+-- The replacement unit ships at zero value; tax was charged on the original.
+INSERT INTO order_items (id, sub_order_id, variant_id, lot_id, price_type, product_name, product_slug, variant_attrs, cover_key,
+  qty, unit_mrp_paise, unit_price_paise, line_total_paise, gst_rate_bps, hsn, commission_bps)
+SELECT @new_id::uuid, @sub_order_id::uuid, src.variant_id, src.lot_id, src.price_type, src.product_name, src.product_slug,
+  src.variant_attrs, src.cover_key, src.qty, src.unit_mrp_paise, 0, 0, src.gst_rate_bps, src.hsn, 0
+FROM order_items src WHERE src.id = @item_id::uuid;
+
+-- name: SettlePayoutSubOrders :exec
+UPDATE sub_orders SET settled_at = now() WHERE id IN (SELECT sub_order_id FROM payout_lines WHERE payout_id = $1);

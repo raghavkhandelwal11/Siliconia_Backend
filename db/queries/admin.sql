@@ -15,12 +15,6 @@ WHERE (@search::text = '' OR name ILIKE '%' || @search || '%' OR phone_e164 LIKE
   AND (sqlc.narg(role)::account_role IS NULL OR role = sqlc.narg(role)::account_role)
 ORDER BY created_at DESC LIMIT 50;
 
--- name: SetAccountStatus :one
-UPDATE accounts SET status = $2, version = version + 1 WHERE id = $1 AND role <> 'ADMIN' RETURNING id, status;
-
--- name: RevokeAccountSessions :exec
-UPDATE sessions SET revoked_at = now() WHERE account_id = $1 AND revoked_at IS NULL;
-
 -- name: AdminOrders :many
 SELECT o.id, o.number, o.status, o.pay_method, o.payable_paise, o.placed_at, o.is_synthetic, a.name AS buyer_name, a.phone_e164 AS buyer_phone
 FROM orders o JOIN accounts a ON a.id = o.buyer_id
@@ -31,9 +25,6 @@ ORDER BY o.placed_at DESC LIMIT 100;
 SELECT r.id, r.number, r.type, r.reason, r.status, r.created_at, i.product_name, o.number AS order_number
 FROM return_requests r JOIN order_items i ON i.id = r.order_item_id JOIN sub_orders s ON s.id = r.sub_order_id JOIN orders o ON o.id = s.order_id
 ORDER BY r.created_at DESC LIMIT 100;
-
--- name: InsertAdminAudit :exec
-INSERT INTO audit_log (id, actor_id, acting_as_role, action, target_type, target_id, before, after) VALUES ($1, $2, 'ADMIN', $3, $4, $5, $6, $7);
 
 -- name: ListAudit :many
 SELECT l.*, a.name AS actor_name FROM audit_log l LEFT JOIN accounts a ON a.id = l.actor_id
@@ -51,9 +42,6 @@ INSERT INTO config_history (key, version, value, changed_by) VALUES ($1, $2, $3,
 -- name: ConfigHistory :many
 SELECT h.*, a.name AS changed_by_name FROM config_history h LEFT JOIN accounts a ON a.id = h.changed_by
 WHERE h.key = $1 ORDER BY h.changed_at DESC LIMIT 50;
-
--- name: UpdateCategoryRates :one
-UPDATE categories SET commission_bps = $2, gst_rate_bps = $3, hsn = $4 WHERE id = $1 RETURNING id, name, commission_bps, gst_rate_bps, hsn;
 
 -- name: AdminCategories :many
 SELECT id, parent_id, slug, name, commission_bps, gst_rate_bps, hsn FROM categories ORDER BY parent_id NULLS FIRST, name;

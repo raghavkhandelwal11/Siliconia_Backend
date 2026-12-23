@@ -16,12 +16,16 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/auth"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/electrons"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/db"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/httpx"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/ids"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/outbox"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/webhooks"
 	shipprovider "github.com/raghavkhandelwal11/Siliconia_Backend/internal/provider/shipping"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/seller"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/shipping"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/store"
 )
 
@@ -53,11 +57,11 @@ func (s *Service) RequestDemo(ctx context.Context, creator, productID uuid.UUID,
 
 // DecideDemo approves (booking the courier to the creator's default
 // address) or declines a demo request (seller).
-func (s *Service) DecideDemo(ctx context.Context, seller, id uuid.UUID, approve bool, reason string) error {
+func (s *Service) DecideDemo(ctx context.Context, sellerID, id uuid.UUID, approve bool, reason string) error {
 	return db.InTx(ctx, s.Pool, func(tx pgx.Tx) error {
 		q := s.Q.WithTx(tx)
 		d, err := q.GetDemoForUpdate(ctx, id)
-		if errors.Is(err, pgx.ErrNoRows) || (err == nil && d.SellerID != seller) {
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && d.SellerID != sellerID) {
 			return httpx.ErrNotFound
 		}
 		if err != nil {
@@ -81,31 +85,25 @@ func (s *Service) DecideDemo(ctx context.Context, seller, id uuid.UUID, approve 
 		if err != nil {
 			return err
 		}
-		pick, err := q.GetSellerPickup(ctx, seller)
+		from, err := seller.PickupOf(ctx, q, sellerID)
 		if err != nil {
 			return err
 		}
-		var from struct{ Line1, Line2, City, State, Pincode, Phone string }
-		if json.Unmarshal(pick.PickupAddress, &from) != nil || from.Pincode == "" {
+		if !from.Known() {
 			return httpx.NewError(http.StatusConflict, "PICKUP_ADDRESS_MISSING", "Add a pickup address to your seller profile first")
 		}
 		booked, err := s.Courier.CreateShipment(ctx, shipprovider.ShipmentRequest{Ref: "DEMO-" + id.String(), Kind: shipprovider.Forward,
-			From: shipprovider.Address{Name: pick.StoreName, Phone: from.Phone, Line1: from.Line1, Line2: from.Line2, City: from.City, State: from.State, Pincode: from.Pincode},
+			From: shipprovider.Address{Name: from.StoreName, Phone: from.Phone, Line1: from.Line1, Line2: from.Line2, City: from.City, State: from.State, Pincode: from.Pincode},
 			To:   shipprovider.Address{Name: to.Name, Phone: to.PhoneE164, Line1: to.Line1, Line2: to.Line2, City: to.City, State: to.State, Pincode: to.Pincode}})
 		if err != nil {
 			s.Log.Error("demo shipment", "err", err)
 			return httpx.ErrUnavailable.WithDetail("The courier service is not responding. Try again in a minute")
 		}
-		var eta *time.Time
-		if !booked.ETA.IsZero() {
-			eta = &booked.ETA
-		}
-		sh, err := q.CreateDemoShipment(ctx, store.CreateDemoShipmentParams{ID: newID(), DemoRequestID: &id, Ref: "DEMO-" + id.String(),
-			Provider: s.Courier.Name(), Awb: booked.AWB, Status: booked.Status, Eta: eta})
+		shipment, err := shipping.SaveDemo(ctx, q, id, s.Courier.Name(), booked)
 		if err != nil {
 			return err
 		}
-		_, err = q.SetDemoStatus(ctx, store.SetDemoStatusParams{ID: id, ToStatus: "SHIPPED", ShipmentID: &sh.ID, FromStatus: []string{"REQUESTED"}})
+		_, err = q.SetDemoStatus(ctx, store.SetDemoStatusParams{ID: id, ToStatus: "SHIPPED", ShipmentID: &shipment, FromStatus: []string{"REQUESTED"}})
 		return err
 	})
 }
@@ -454,45 +452,41 @@ func (s *Service) HandlePayoutWebhook(r *http.Request) error {
 	ctx := r.Context()
 	return db.InTx(ctx, s.Pool, func(tx pgx.Tx) error {
 		q := s.Q.WithTx(tx)
-		if _, err := q.RecordWebhook(ctx, store.RecordWebhookParams{Provider: s.Payout.Name(), EventID: e.ID, Payload: e.Raw}); errors.Is(err, pgx.ErrNoRows) {
-			return nil
-		} else if err != nil {
+		return webhooks.Once(ctx, q, s.Payout.Name(), e.ID, e.Raw, func() error {
+			if strings.HasPrefix(e.Ref, "PO-") {
+				if s.SellerPayout == nil {
+					return fmt.Errorf("payout: no handler for seller payout %s", e.Ref)
+				}
+				return s.SellerPayout(ctx, tx, e)
+			}
+			c, err := q.GetCashoutByRefForUpdate(ctx, &e.Ref)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return fmt.Errorf("payout: unknown ref %s", e.Ref)
+			}
+			if err != nil {
+				return err
+			}
+			if c.Status != "IN_BATCH" {
+				return nil
+			}
+			if e.Status == "PAID" {
+				if err := q.FinishCashout(ctx, store.FinishCashoutParams{ID: c.ID, Status: "PAID", BankRef: &e.BankRef}); err != nil {
+					return err
+				}
+				if err := electrons.CashedOut(ctx, q, c.CreatorID, c.ID, e.BankRef); err != nil {
+					return err
+				}
+			} else {
+				if err := q.FinishCashout(ctx, store.FinishCashoutParams{ID: c.ID, Status: "FAILED", FailureReason: &e.Reason}); err != nil {
+					return err
+				}
+				if _, err := electrons.Restore(ctx, q, c.CreatorID, "CASHOUT", c.ID, c.Electrons, "Cash-out failed: "+e.Reason); err != nil {
+					return err
+				}
+			}
+			_, err = outbox.Add(ctx, tx, "cashout.finished", c.ID.String(), map[string]any{"accountId": c.CreatorID, "status": e.Status, "electrons": c.Electrons})
 			return err
-		}
-		if strings.HasPrefix(e.Ref, "PO-") {
-			if s.SellerPayout == nil {
-				return fmt.Errorf("payout: no handler for seller payout %s", e.Ref)
-			}
-			return s.SellerPayout(ctx, tx, e)
-		}
-		c, err := q.GetCashoutByRefForUpdate(ctx, &e.Ref)
-		if errors.Is(err, pgx.ErrNoRows) {
-			return fmt.Errorf("payout: unknown ref %s", e.Ref)
-		}
-		if err != nil {
-			return err
-		}
-		if c.Status != "IN_BATCH" {
-			return nil
-		}
-		if e.Status == "PAID" {
-			if err := q.FinishCashout(ctx, store.FinishCashoutParams{ID: c.ID, Status: "PAID", BankRef: &e.BankRef}); err != nil {
-				return err
-			}
-			if _, err := q.AddLedger(ctx, store.AddLedgerParams{ID: newID(), AccountID: c.CreatorID, Type: "CASHOUT_PAID", Amount: 0,
-				RefType: "CASHOUT", RefID: c.ID, Note: "Bank ref " + e.BankRef}); err != nil {
-				return err
-			}
-		} else {
-			if err := q.FinishCashout(ctx, store.FinishCashoutParams{ID: c.ID, Status: "FAILED", FailureReason: &e.Reason}); err != nil {
-				return err
-			}
-			if _, err := electrons.Restore(ctx, q, c.CreatorID, "CASHOUT", c.ID, c.Electrons, "Cash-out failed: "+e.Reason); err != nil {
-				return err
-			}
-		}
-		_, err = outbox.Add(ctx, tx, "cashout.finished", c.ID.String(), map[string]any{"accountId": c.CreatorID, "status": e.Status, "electrons": c.Electrons})
-		return err
+		})
 	})
 }
 
@@ -521,7 +515,7 @@ func (s *Service) SavePromoter(ctx context.Context, acc uuid.UUID, in PromoterPr
 			return err
 		}
 		if a.Approval == store.ApprovalStatusDRAFT || a.Approval == store.ApprovalStatusREJECTED {
-			return q.SetAccountApproval(ctx, store.SetAccountApprovalParams{ID: acc, Approval: store.ApprovalStatusSUBMITTED})
+			return auth.SetApproval(ctx, q, acc, store.ApprovalStatusSUBMITTED, nil)
 		}
 		return nil
 	})
@@ -529,7 +523,7 @@ func (s *Service) SavePromoter(ctx context.Context, acc uuid.UUID, in PromoterPr
 
 // AddInvestment records that the promoter invested in a seller's startup;
 // the seller must confirm it.
-func (s *Service) AddInvestment(ctx context.Context, promoter, seller uuid.UUID, proof string) error {
+func (s *Service) AddInvestment(ctx context.Context, promoter, sellerID uuid.UUID, proof string) error {
 	proof = strings.TrimSpace(proof)
 	if len([]rune(proof)) < 5 || len([]rune(proof)) > 1000 {
 		return httpx.ErrValidation.WithDetail("Describe the investment (5 to 1000 characters)")
@@ -537,10 +531,10 @@ func (s *Service) AddInvestment(ctx context.Context, promoter, seller uuid.UUID,
 	if err := approved(ctx, s.Q, promoter); err != nil {
 		return err
 	}
-	if _, err := s.Q.GetSellerPickup(ctx, seller); err != nil {
+	if _, err := seller.PickupOf(ctx, s.Q, sellerID); err != nil {
 		return httpx.ErrValidation.WithDetail("Choose a seller on Siliconics")
 	}
-	_, err := s.Q.AddInvestment(ctx, store.AddInvestmentParams{ID: ids.New(), PromoterID: promoter, SellerID: seller, ProofNote: proof})
+	_, err := s.Q.AddInvestment(ctx, store.AddInvestmentParams{ID: ids.New(), PromoterID: promoter, SellerID: sellerID, ProofNote: proof})
 	return err
 }
 

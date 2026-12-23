@@ -4,6 +4,7 @@ package checkout
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"time"
@@ -12,16 +13,19 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/electrons"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/launch"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/orders"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/payment"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/db"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/httpx"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/outbox"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/stock"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/store"
 )
 
 // StartPayment creates (or re-uses) the payment for an unpaid order.
 func (s *Service) StartPayment(ctx context.Context, buyer, orderID uuid.UUID) (string, error) {
-	o, err := s.Q.GetOrder(ctx, orderID)
+	o, err := orders.Get(ctx, s.Q, orderID)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && o.BuyerID != buyer) {
 		return "", httpx.ErrNotFound
 	}
@@ -59,7 +63,7 @@ func (s *Service) OnPayment(ctx context.Context, tx pgx.Tx, q *store.Queries, p 
 	}
 	switch o.Status {
 	case "PENDING_PAYMENT":
-		if err := q.SetActor(ctx, store.SetActorParams{Actor: "SYSTEM", Note: "Payment received"}); err != nil {
+		if err := orders.ActAs(ctx, q, "SYSTEM", "Payment received"); err != nil {
 			return nil, err
 		}
 		if err := q.ConfirmOrder(ctx, o.ID); err != nil {
@@ -68,12 +72,12 @@ func (s *Service) OnPayment(ctx context.Context, tx pgx.Tx, q *store.Queries, p 
 		if err := q.SetSubOrdersStatus(ctx, store.SetSubOrdersStatusParams{OrderID: o.ID, Status: store.SubStatusCONFIRMED}); err != nil {
 			return nil, err
 		}
-		items, err := q.ListOrderItems(ctx, o.ID)
+		items, err := orders.ItemsOf(ctx, q, o.ID)
 		if err != nil {
 			return nil, err
 		}
 		for _, it := range items {
-			if err := q.CommitReservedStock(ctx, store.CommitReservedStockParams{ID: it.LotID, Qty: it.Qty}); err != nil {
+			if err := stock.Sell(ctx, q, it.LotID, it.Qty); err != nil {
 				return nil, err
 			}
 		}
@@ -102,11 +106,11 @@ func (s *Service) Sweep(ctx context.Context) (int, error) {
 		if err != nil {
 			return err
 		}
-		if err := q.SetActor(ctx, store.SetActorParams{Actor: "SYSTEM", Note: "Payment not completed in time"}); err != nil {
+		if err := orders.ActAs(ctx, q, "SYSTEM", "Payment not completed in time"); err != nil {
 			return err
 		}
 		for _, id := range ids {
-			o, err := q.GetOrder(ctx, id)
+			o, err := orders.Get(ctx, q, id)
 			if err != nil {
 				return err
 			}
@@ -116,12 +120,12 @@ func (s *Service) Sweep(ctx context.Context) (int, error) {
 			if err := q.SetSubOrdersStatus(ctx, store.SetSubOrdersStatusParams{OrderID: id, Status: store.SubStatusEXPIRED}); err != nil {
 				return err
 			}
-			items, err := q.ListOrderItems(ctx, id)
+			items, err := orders.ItemsOf(ctx, q, id)
 			if err != nil {
 				return err
 			}
 			for _, it := range items {
-				if err := q.ReleaseReservedStock(ctx, store.ReleaseReservedStockParams{ID: it.LotID, Qty: it.Qty}); err != nil {
+				if err := stock.Release(ctx, q, it.LotID, it.Qty); err != nil {
 					return err
 				}
 			}
@@ -153,10 +157,46 @@ func (s *Service) Sweep(ctx context.Context) (int, error) {
 // confirmExtras runs when an order is confirmed: Electrons are earned
 // (pending until the return window closes) and launch claims are paid.
 func confirmExtras(ctx context.Context, q *store.Queries, orderID uuid.UUID) error {
-	if err := electrons.EarnForOrder(ctx, q, orderID); err != nil {
+	if err := earn(ctx, q, orderID); err != nil {
 		return err
 	}
-	return q.SetClaimsPaid(ctx, &orderID)
+	return launch.Paid(ctx, q, orderID)
+}
+
+// earn gives the buyer the Electrons a confirmed order earns, at the rules in
+// force when it was placed. Safe to call twice.
+func earn(ctx context.Context, q *store.Queries, orderID uuid.UUID) error {
+	o, err := orders.Get(ctx, q, orderID)
+	if err != nil {
+		return err
+	}
+	items, err := orders.ItemsOf(ctx, q, orderID)
+	if err != nil || len(items) == 0 {
+		return err
+	}
+	var rules Rules
+	_ = json.Unmarshal(o.RulesSnapshot, &rules)
+	p := electrons.Purchase{Buyer: o.BuyerID, Number: o.Number, Paise: o.ItemTotalPaise - int64(o.ElectronsUsed)*100,
+		Member: o.IsMemberAtOrder, Rules: rules.Electrons, Synthetic: o.IsSynthetic}
+	for _, it := range items {
+		if it.ElectronsEarned > 0 {
+			return nil // already earned
+		}
+		p.Items = append(p.Items, electrons.PurchaseItem{ID: it.ID, Paise: it.LineTotalPaise - int64(it.ElectronsSpent)*100})
+	}
+	earned, err := electrons.Earn(ctx, q, p)
+	if err != nil {
+		return err
+	}
+	for i, n := range earned {
+		if n == 0 {
+			continue
+		}
+		if err := q.SetItemEarned(ctx, store.SetItemEarnedParams{ID: items[i].ID, ElectronsEarned: n}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 var ist = time.FixedZone("IST", 19800)

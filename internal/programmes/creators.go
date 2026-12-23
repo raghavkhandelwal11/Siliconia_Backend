@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/auth"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/crypto"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/db"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/httpx"
@@ -200,7 +201,7 @@ func (s *Service) SubmitCreator(ctx context.Context, acc uuid.UUID, acceptTerms 
 		if err := q.SubmitCreator(ctx, store.SubmitCreatorParams{AccountID: acc, TermsVersion: ptr(TermsVersion)}); err != nil {
 			return err
 		}
-		return q.SetAccountApproval(ctx, store.SetAccountApprovalParams{ID: acc, Approval: store.ApprovalStatusSUBMITTED})
+		return auth.SetApproval(ctx, q, acc, store.ApprovalStatusSUBMITTED, nil)
 	})
 	if err != nil {
 		return CreatorApplication{}, err
@@ -255,7 +256,7 @@ func (s *Service) Decide(ctx context.Context, acc uuid.UUID, approve bool, reaso
 		if !approve {
 			to, why = store.ApprovalStatusREJECTED, &reason
 		}
-		if err := q.SetAccountApproval(ctx, store.SetAccountApprovalParams{ID: acc, Approval: to, ApprovalReason: why}); err != nil {
+		if err := auth.SetApproval(ctx, q, acc, to, why); err != nil {
 			return err
 		}
 		_, err = outbox.Add(ctx, tx, "account.approval_changed", acc.String(), map[string]string{"accountId": acc.String(), "role": string(a.Role), "approval": string(to)})
@@ -269,7 +270,7 @@ func (s *Service) VerifyKYC(ctx context.Context, acc uuid.UUID, pan, account, if
 	if err := approved(ctx, s.Q, acc); err != nil {
 		return CreatorApplication{}, err
 	}
-	a, err := s.Q.GetAccount(ctx, acc)
+	a, err := auth.Account(ctx, s.Q, acc)
 	if err != nil {
 		return CreatorApplication{}, err
 	}

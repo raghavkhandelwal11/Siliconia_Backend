@@ -19,6 +19,7 @@ import (
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/db"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/httpx"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/ids"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/product"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/store"
 )
 
@@ -76,7 +77,7 @@ func (s *Service) Create(ctx context.Context, buyer, itemID uuid.UUID, in Input)
 				return err
 			}
 		}
-		return q.RefreshProductRating(ctx, it.ProductID)
+		return product.RefreshRating(ctx, q, it.ProductID)
 	})
 	return id, err
 }
@@ -161,7 +162,7 @@ func (s *Service) Report(ctx context.Context, acc, id uuid.UUID, reason string) 
 			return err
 		}
 		if r.Status == "HIDDEN" {
-			return q.RefreshProductRating(ctx, r.ProductID)
+			return product.RefreshRating(ctx, q, r.ProductID)
 		}
 		return nil
 	})
@@ -182,7 +183,7 @@ func (s *Service) Moderate(ctx context.Context, id uuid.UUID, publish bool) erro
 		if err != nil {
 			return err
 		}
-		return q.RefreshProductRating(ctx, pid)
+		return product.RefreshRating(ctx, q, pid)
 	})
 }
 

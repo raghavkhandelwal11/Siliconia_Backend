@@ -19,78 +19,69 @@ const module = "github.com/raghavkhandelwal11/Siliconia_Backend/internal/"
 
 // owners says which module each file in db/queries belongs to.
 var owners = map[string]string{
-	"accounts": "auth", "admin": "admin", "cart": "cart", "categories": "catalogue", "cleanup": "admin",
+	"accounts": "auth", "admin": "admin", "audit": "platform/audit", "cart": "cart", "categories": "catalogue", "cleanup": "admin",
 	"config": "admin", "electrons": "electrons", "fulfilment": "orders", "health": "admin", "issues": "issues", "launches": "launch",
 	"legal": "admin", "membership": "membership", "notifications": "notify", "orders": "checkout",
 	"payments": "payment", "payouts": "admin", "products": "product", "programmes": "programmes",
 	"returns": "returns", "reviews": "reviews", "sellers": "seller", "shipping": "shipping",
+	"stock": "stock", "webhooks": "platform/webhooks",
 }
 
 // shared queries may be used by any module: reading a setting.
 var shared = []string{"GetConfig", "ListConfig"}
 
-// allowed are today's uses of another module's queries. Do not add to it:
-// call the owning module instead. An entry that is no longer used fails the
-// test, so the list only gets shorter.
-var allowed = map[string][]string{
-	"admin": {
-		"StuckRefunds",
-	},
-	"checkout": {
-		"Balance", "GetAccount", "GetCartByAccount", "GetClaimForUpdate", "GetLaunch",
-		"GetPayment", "LaunchLine", "ListOrderReturns", "ListOrderShipments", "ListOrderTracking",
-		"ListSubOrderEvents", "SetActor", "SetClaimOrdered", "SetClaimsPaid", "SetItemElectrons",
-		"SetItemLaunch", "SetOrderExtras",
-	},
-	"cmd/admin": {
-		"GetAccountByPhoneRole",
-	},
-	"cmd/demo": {
-		"CreateAccount", "GetAccountByPhoneRole",
-	},
-	"cmd/worker": {
-		"OverdueDemos",
-	},
-	"electrons": {
-		"GetOrder", "ListOrderItems",
-	},
-	"issues": {
-		"GetOrder", "ListOrderItems",
-	},
-	"membership": {
-		"GetPayment",
-	},
-	"notify": {
-		"AdminIDs", "GetForwardShipment", "GetOrder", "GetPayment", "GetSubOrderDetail",
-		"ListSubOrders",
-	},
-	"orders": {
-		"GetForwardShipment",
-	},
-	"pdp": {
-		"ActiveLaunchForProduct", "GetCategory", "GetPublicProduct", "GetPublicProductByID", "IsMember",
-		"ListProductImages", "ListVariants",
-	},
-	"product": {
-		"GetAccount", "GetCategory",
-	},
-	"programmes": {
-		"AddLedger", "GetAccount", "GetSellerPickup", "RecordWebhook",
-	},
-	"returns": {
-		"CommitReservedStock", "CreateShipment", "GetOrder", "GetSubOrder", "ReserveStock",
-		"ReturnSoldStock", "SetActor",
-	},
-	"search": {
-		"GetCategory", "GetCategoryBySlug", "ListActiveCategories",
-	},
-	"seller": {
-		"GetAccount", "InsertAudit",
-	},
-	"shipping": {
-		"ListSubOrderItems", "MarkReplacementShipped", "MarkWebhookProcessed", "RecordWebhook", "SetActor",
-		"SetLotAvailableAt", "TransitionSubOrder",
-	},
+// allowed are uses of another module's queries. It is empty; keep it that way
+// and call the owning module instead (its api.go lists what it offers).
+var allowed = map[string][]string{}
+
+// writers says which module may change a table when more than one query file
+// does. Every other table is written from a single file, by its owner.
+var writers = map[string][]string{
+	// checkout creates and confirms orders; from then on orders runs them.
+	"orders":      {"checkout"},
+	"sub_orders":  {"checkout", "orders"},
+	"order_items": {"checkout", "orders"},
+}
+
+// TestTablesHaveOneWriter keeps a module from changing another's tables, which
+// the query check alone would miss: a query can be filed under any module.
+// db/queries/cleanup.sql is left out: the retention job deletes old rows.
+func TestTablesHaveOneWriter(t *testing.T) {
+	files, _ := filepath.Glob("../../db/queries/*.sql")
+	comment := regexp.MustCompile(`--.*`)
+	write := regexp.MustCompile(`(?i)\b(?:INSERT\s+INTO|DELETE\s+FROM|UPDATE)\s+([a-z_]+)\b`)
+	by := map[string][]string{}
+	for _, f := range files {
+		area := strings.TrimSuffix(filepath.Base(f), ".sql")
+		if area == "cleanup" {
+			continue
+		}
+		raw, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sql := comment.ReplaceAllString(string(raw), "")
+		sql = regexp.MustCompile(`(?i)\bDO\s+UPDATE\b|\bFOR\s+(NO\s+KEY\s+)?UPDATE\b`).ReplaceAllString(sql, "")
+		for _, m := range write.FindAllStringSubmatch(sql, -1) {
+			if !slices.Contains(by[m[1]], owners[area]) {
+				by[m[1]] = append(by[m[1]], owners[area])
+			}
+		}
+	}
+	if len(by) < 40 {
+		t.Fatalf("only %d written tables found; the check no longer recognises them", len(by))
+	}
+	for table, modules := range by {
+		if want := writers[table]; want != nil {
+			for _, m := range modules {
+				if !slices.Contains(want, m) {
+					t.Errorf("%s changes %s, which belongs to %s", m, table, strings.Join(want, " and "))
+				}
+			}
+		} else if len(modules) > 1 {
+			t.Errorf("table %s is changed by %s: keep its writes in one module", table, strings.Join(modules, " and "))
+		}
+	}
 }
 
 type use struct{ pkg, query, at string }

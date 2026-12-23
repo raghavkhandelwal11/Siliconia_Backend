@@ -26,14 +26,6 @@ UPDATE shipments SET status = $2, eta = coalesce(sqlc.narg(eta), eta), last_even
 -- name: AddTrackingEvent :exec
 INSERT INTO tracking_events (id, shipment_id, status, location, at, raw) VALUES ($1, $2, $3, $4, $5, $6);
 
--- name: SetSubOrderStatus :one
-UPDATE sub_orders SET status = $2, version = version + 1 WHERE id = $1 RETURNING *;
-
--- name: MarkSubOrderDelivered :one
-UPDATE sub_orders SET status = 'DELIVERED', delivered_at = @delivered_at, return_window_ends_at = @return_window_ends_at,
-  cod_collected_paise = @cod_collected_paise, version = version + 1
-WHERE id = @id RETURNING *;
-
 -- name: ListOrderShipments :many
 SELECT sh.* FROM shipments sh JOIN sub_orders s ON s.id = sh.sub_order_id
 WHERE s.order_id = $1 ORDER BY sh.created_at;
@@ -43,5 +35,5 @@ SELECT t.shipment_id, t.status, t.location, t.at FROM tracking_events t
 JOIN shipments sh ON sh.id = t.shipment_id JOIN sub_orders s ON s.id = sh.sub_order_id
 WHERE s.order_id = $1 ORDER BY t.at, t.id;
 
--- name: GetSubOrder :one
-SELECT * FROM sub_orders WHERE id = $1;
+-- name: CreateDemoShipment :one
+INSERT INTO shipments (id, demo_request_id, kind, ref, provider, awb, status, eta) VALUES ($1, $2, 'DEMO', $3, $4, $5, $6, $7) RETURNING *;

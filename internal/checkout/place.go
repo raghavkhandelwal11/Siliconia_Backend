@@ -13,11 +13,16 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/auth"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/cart"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/electrons"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/launch"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/orders"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/db"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/httpx"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/ids"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/outbox"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/stock"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/store"
 )
 
@@ -49,7 +54,7 @@ func (s *Service) Place(ctx context.Context, b Buyer, key string, in PlaceInput)
 	if l := len(key); l < 8 || l > 100 {
 		return OrderView{}, httpx.ErrValidation.WithDetail("Send an Idempotency-Key header (8 to 100 characters)")
 	}
-	acc, err := s.Q.GetAccount(ctx, b.ID)
+	acc, err := auth.Account(ctx, s.Q, b.ID)
 	if err != nil {
 		return OrderView{}, err
 	}
@@ -116,7 +121,7 @@ func (s *Service) Place(ctx context.Context, b Buyer, key string, in PlaceInput)
 			return ErrQuoteChanged
 		}
 		for _, r := range rows { // never oversell
-			if _, err := q.ReserveStock(ctx, store.ReserveStockParams{ID: *r.LotID, Qty: r.Qty}); errors.Is(err, pgx.ErrNoRows) {
+			if err := stock.Reserve(ctx, q, *r.LotID, r.Qty); errors.Is(err, stock.ErrOut) {
 				return ErrStockChanged
 			} else if err != nil {
 				return err
@@ -133,7 +138,7 @@ func (s *Service) Place(ctx context.Context, b Buyer, key string, in PlaceInput)
 		if method == PayCOD || method == PayElectronsOnly {
 			status, subStatus, confirmed = "CONFIRMED", store.SubStatusCONFIRMED, &now
 		}
-		if err := q.SetActor(ctx, store.SetActorParams{Actor: "BUYER", Note: ""}); err != nil {
+		if err := orders.ActAs(ctx, q, "BUYER", ""); err != nil {
 			return err
 		}
 		addrJSON, _ := json.Marshal(addressView(addr))
@@ -196,25 +201,25 @@ func (s *Service) Place(ctx context.Context, b Buyer, key string, in PlaceInput)
 				priceType := "LAUNCH_NORMAL"
 				var claimID *uuid.UUID
 				if src.claim != nil {
-					priceType, claimID = "LAUNCH_DEAL", &src.claim.ID
+					priceType, claimID = "LAUNCH_DEAL", src.claim
 				}
 				if err := q.SetItemLaunch(ctx, store.SetItemLaunchParams{ID: itemID, PriceType: priceType, LaunchID: src.launchID, LaunchClaimID: claimID}); err != nil {
 					return err
 				}
 			}
 			if status == "CONFIRMED" {
-				if err := q.CommitReservedStock(ctx, store.CommitReservedStockParams{ID: *r.LotID, Qty: r.Qty}); err != nil {
+				if err := stock.Sell(ctx, q, *r.LotID, r.Qty); err != nil {
 					return err
 				}
 			}
 		}
 		if src.cartID != nil {
-			if err := q.ClearCart(ctx, *src.cartID); err != nil {
+			if err := cart.Empty(ctx, q, *src.cartID); err != nil {
 				return err
 			}
 		}
 		if src.claim != nil {
-			if err := q.SetClaimOrdered(ctx, store.SetClaimOrderedParams{ID: src.claim.ID, OrderID: &orderID, HeldUntil: order.ExpiresAt}); err != nil {
+			if err := launch.Ordered(ctx, q, *src.claim, orderID, order.ExpiresAt); err != nil {
 				return err
 			}
 		}

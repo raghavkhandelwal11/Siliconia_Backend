@@ -16,9 +16,12 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/electrons"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/orders"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/db"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/httpx"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/outbox"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/webhooks"
 	provider "github.com/raghavkhandelwal11/Siliconia_Backend/internal/provider/shipping"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/store"
 )
@@ -47,6 +50,9 @@ type Service struct {
 	// OnUndelivered runs when a parcel is back with the seller (stock and
 	// refund); it may return work for after the commit.
 	OnUndelivered func(ctx context.Context, q *store.Queries, subOrder uuid.UUID) (func(context.Context), error)
+	// OnShipped runs when a sub-order is handed to the courier (a replacement
+	// completes its return).
+	OnShipped func(ctx context.Context, q *store.Queries, subOrder uuid.UUID) error
 	// Demos applies scans on demo units sent to creators (programmes module).
 	Demos func(ctx context.Context, tx pgx.Tx, q *store.Queries, sh store.Shipment, status string) error
 	// Returns applies scans on return pickups (the returns module).
@@ -180,15 +186,13 @@ func (s *Service) Ship(ctx context.Context, seller, subOrderID uuid.UUID, weight
 		if err != nil {
 			return err
 		}
-		if err := q.SetActor(ctx, store.SetActorParams{Actor: "SELLER", Note: "AWB " + sh.Awb}); err != nil {
+		if err := orders.Shipped(ctx, q, subOrderID, sh.Awb); err != nil {
 			return err
 		}
-		if _, err := q.TransitionSubOrder(ctx, store.TransitionSubOrderParams{ID: subOrderID, ToStatus: store.SubStatusSHIPPED,
-			FromStatus: []string{"CONFIRMED", "PACKED"}}); err != nil {
-			return err
-		}
-		if err := q.MarkReplacementShipped(ctx, &subOrderID); err != nil {
-			return err
+		if s.OnShipped != nil {
+			if err := s.OnShipped(ctx, q, subOrderID); err != nil {
+				return err
+			}
 		}
 		out = view(sh)
 		_, err = outbox.Add(ctx, tx, TopicStatusChanged, subOrderID.String(), map[string]any{
@@ -200,8 +204,8 @@ func (s *Service) Ship(ctx context.Context, seller, subOrderID uuid.UUID, weight
 
 // Label returns the label PDF for a seller's shipped sub-order.
 func (s *Service) Label(ctx context.Context, seller, subOrderID uuid.UUID) ([]byte, string, error) {
-	so, err := s.Q.GetSubOrder(ctx, subOrderID)
-	if errors.Is(err, pgx.ErrNoRows) || (err == nil && so.SellerID != seller) {
+	owner, err := orders.Owner(ctx, s.Q, subOrderID)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && owner != seller) {
 		return nil, "", httpx.ErrNotFound
 	}
 	if err != nil {
@@ -247,15 +251,7 @@ func (s *Service) HandleWebhook(r *http.Request) error {
 	var after []func(context.Context)
 	err = db.InTx(ctx, s.Pool, func(tx pgx.Tx) error {
 		q := s.Q.WithTx(tx)
-		if _, err := q.RecordWebhook(ctx, store.RecordWebhookParams{Provider: s.Provider.Name(), EventID: e.ID, Payload: e.Raw}); errors.Is(err, pgx.ErrNoRows) {
-			return nil // duplicate delivery
-		} else if err != nil {
-			return err
-		}
-		if err := s.apply(ctx, tx, q, e, &after); err != nil {
-			return err
-		}
-		return q.MarkWebhookProcessed(ctx, store.MarkWebhookProcessedParams{Provider: s.Provider.Name(), EventID: e.ID})
+		return webhooks.Once(ctx, q, s.Provider.Name(), e.ID, e.Raw, func() error { return s.apply(ctx, tx, q, e, &after) })
 	})
 	if err == nil {
 		for _, fn := range after {
@@ -313,45 +309,23 @@ func (s *Service) apply(ctx context.Context, tx pgx.Tx, q *store.Queries, e prov
 	if !ok {
 		return nil
 	}
-	so, err := q.GetSubOrder(ctx, *sh.SubOrderID)
-	if err != nil {
-		return err
-	}
-	if so.Status == next || so.Status == store.SubStatusDELIVERED || so.Status == store.SubStatusRTO || so.Status == store.SubStatusCANCELLED {
-		return nil
-	}
-	if err := q.SetActor(ctx, store.SetActorParams{Actor: "COURIER", Note: e.Location}); err != nil {
+	id = *sh.SubOrderID
+	moved, err := orders.ApplyScan(ctx, q, id, orders.Scan{Status: next, Location: e.Location, At: e.At, CODPaise: sh.CodAmountPaise, ReturnDays: returnDays(ctx, q)})
+	if err != nil || moved == nil {
 		return err
 	}
 	if next == store.SubStatusDELIVERED {
-		days := returnDays(ctx, q)
-		windowEnd := e.At.Add(time.Duration(days) * 24 * time.Hour)
-		if _, err := q.MarkSubOrderDelivered(ctx, store.MarkSubOrderDeliveredParams{ID: so.ID, DeliveredAt: &e.At,
-			ReturnWindowEndsAt: &windowEnd, CodCollectedPaise: sh.CodAmountPaise}); err != nil {
-			return err
-		}
-		// Earned Electrons become available when the return window closes (LLD 8.7).
-		items, err := q.ListSubOrderItems(ctx, so.ID)
-		if err != nil {
-			return err
-		}
-		ids := make([]uuid.UUID, len(items))
-		for i, it := range items {
-			ids[i] = it.ID
-		}
-		if err := q.SetLotAvailableAt(ctx, store.SetLotAvailableAtParams{AvailableAt: windowEnd, Items: ids}); err != nil {
+		if err := electrons.MatureAt(ctx, q, moved.Items, moved.WindowEnds); err != nil {
 			return err
 		}
 		if s.OnDelivered != nil {
-			if err := s.OnDelivered(ctx, q, ids, windowEnd); err != nil {
+			if err := s.OnDelivered(ctx, q, moved.Items, moved.WindowEnds); err != nil {
 				return err
 			}
 		}
-	} else if _, err := q.SetSubOrderStatus(ctx, store.SetSubOrderStatusParams{ID: so.ID, Status: next}); err != nil {
-		return err
 	}
 	if next == store.SubStatusRTO && s.OnUndelivered != nil {
-		fn, err := s.OnUndelivered(ctx, q, so.ID)
+		fn, err := s.OnUndelivered(ctx, q, id)
 		if err != nil {
 			return err
 		}
@@ -359,8 +333,8 @@ func (s *Service) apply(ctx context.Context, tx pgx.Tx, q *store.Queries, e prov
 			*after = append(*after, fn)
 		}
 	}
-	_, err = outbox.Add(ctx, tx, TopicStatusChanged, so.ID.String(), map[string]any{
-		"subOrderId": so.ID, "orderId": so.OrderID, "status": next, "awb": sh.Awb, "tracking": e.Status, "at": e.At})
+	_, err = outbox.Add(ctx, tx, TopicStatusChanged, id.String(), map[string]any{
+		"subOrderId": id, "orderId": moved.OrderID, "status": next, "awb": sh.Awb, "tracking": e.Status, "at": e.At})
 	return err
 }
 

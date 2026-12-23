@@ -607,6 +607,17 @@ func (q *Queries) ListVariants(ctx context.Context, productID uuid.UUID) ([]List
 	return items, nil
 }
 
+const refreshProductRating = `-- name: RefreshProductRating :exec
+UPDATE products p SET rating_count = r.n, rating_avg = coalesce(r.avg, 0)
+FROM (SELECT count(*)::int AS n, round(avg(rating), 2) AS avg FROM reviews WHERE product_id = $1 AND status = 'PUBLISHED') r
+WHERE p.id = $1
+`
+
+func (q *Queries) RefreshProductRating(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, refreshProductRating, id)
+	return err
+}
+
 const setProductStatus = `-- name: SetProductStatus :one
 UPDATE products
 SET status = $2, published_at = CASE WHEN $2 = 'ACTIVE' THEN coalesce(published_at, now()) ELSE published_at END,
@@ -647,30 +658,6 @@ func (q *Queries) SetProductStatus(ctx context.Context, arg SetProductStatusPara
 		&i.Version,
 	)
 	return i, err
-}
-
-const setSellerStock = `-- name: SetSellerStock :exec
-INSERT INTO inventory_lots (id, variant_id, owner_seller_id, kind, quantity)
-VALUES ($1, $2, $3, 'SELLER', $4)
-ON CONFLICT (variant_id) WHERE kind = 'SELLER' DO UPDATE SET quantity = EXCLUDED.quantity
-`
-
-type SetSellerStockParams struct {
-	ID            uuid.UUID `json:"id"`
-	VariantID     uuid.UUID `json:"variantId"`
-	OwnerSellerID uuid.UUID `json:"ownerSellerId"`
-	Quantity      int32     `json:"quantity"`
-}
-
-// Sets on-hand quantity; the CHECK refuses going below what is reserved or sold.
-func (q *Queries) SetSellerStock(ctx context.Context, arg SetSellerStockParams) error {
-	_, err := q.db.Exec(ctx, setSellerStock,
-		arg.ID,
-		arg.VariantID,
-		arg.OwnerSellerID,
-		arg.Quantity,
-	)
-	return err
 }
 
 const touchProduct = `-- name: TouchProduct :exec

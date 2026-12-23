@@ -17,3 +17,6 @@ RETURNING id, (xmax = 0) AS inserted;
 -- name: CategoriesVersion :one
 -- Cheap change marker for HTTP caching of the tree.
 SELECT count(*)::bigint AS n, coalesce(max(updated_at), 'epoch')::timestamptz AS last FROM categories;
+
+-- name: UpdateCategoryRates :one
+UPDATE categories SET commission_bps = $2, gst_rate_bps = $3, hsn = $4 WHERE id = $1 RETURNING id, name, commission_bps, gst_rate_bps, hsn;

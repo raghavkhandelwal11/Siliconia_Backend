@@ -35,30 +35,6 @@ func (q *Queries) AddRun(ctx context.Context, arg AddRunParams) error {
 	return err
 }
 
-const adminIDs = `-- name: AdminIDs :many
-SELECT id FROM accounts WHERE role = 'ADMIN' AND status = 'ACTIVE'
-`
-
-func (q *Queries) AdminIDs(ctx context.Context) ([]uuid.UUID, error) {
-	rows, err := q.db.Query(ctx, adminIDs)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []uuid.UUID{}
-	for rows.Next() {
-		var id uuid.UUID
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const healthSummary = `-- name: HealthSummary :many
 SELECT c.check_name,
   (SELECT ok FROM synthetic_runs r WHERE r.check_name = c.check_name ORDER BY at DESC LIMIT 1) AS last_ok,

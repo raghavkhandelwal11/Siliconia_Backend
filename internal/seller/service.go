@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/auth"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/crypto"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/db"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/httpx"
@@ -116,7 +117,7 @@ func editable(approval store.ApprovalStatus) bool {
 
 // Get returns the application, creating an empty profile on first visit.
 func (s *Service) Get(ctx context.Context, accountID uuid.UUID) (Application, error) {
-	acc, err := s.Q.GetAccount(ctx, accountID)
+	acc, err := auth.Account(ctx, s.Q, accountID)
 	if err != nil {
 		return Application{}, err
 	}
@@ -220,7 +221,7 @@ func (s *Service) SaveBusiness(ctx context.Context, accountID uuid.UUID, in Busi
 	}
 	err := db.InTx(ctx, s.Pool, func(tx pgx.Tx) error {
 		q := s.Q.WithTx(tx)
-		acc, err := q.GetAccount(ctx, accountID)
+		acc, err := auth.Account(ctx, q, accountID)
 		if err != nil {
 			return err
 		}
@@ -320,7 +321,7 @@ func (s *Service) CheckBank(ctx context.Context, accountID uuid.UUID, account, i
 // prepareCheck enforces editability, a legal name and the per-account limit
 // (10 checks an hour, so the simulator and later paid APIs are not abused).
 func (s *Service) prepareCheck(ctx context.Context, accountID uuid.UUID) (store.SellerProfile, error) {
-	acc, err := s.Q.GetAccount(ctx, accountID)
+	acc, err := auth.Account(ctx, s.Q, accountID)
 	if err != nil {
 		return store.SellerProfile{}, err
 	}
@@ -377,9 +378,7 @@ func (s *Service) Submit(ctx context.Context, accountID uuid.UUID, acceptTerms b
 	}
 	err = db.InTx(ctx, s.Pool, func(tx pgx.Tx) error {
 		q := s.Q.WithTx(tx)
-		if _, err := q.SetApproval(ctx, store.SetApprovalParams{
-			ID: accountID, Approval: store.ApprovalStatusSUBMITTED, FromStates: []string{"DRAFT", "REJECTED"},
-		}); err != nil {
+		if _, err := auth.MoveApproval(ctx, q, accountID, store.ApprovalStatusSUBMITTED, nil, "DRAFT", "REJECTED"); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return ErrNotEditable
 			}

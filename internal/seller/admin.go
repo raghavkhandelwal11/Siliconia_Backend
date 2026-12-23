@@ -2,7 +2,6 @@ package seller
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -11,6 +10,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/auth"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/audit"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/db"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/httpx"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/outbox"
@@ -59,7 +60,7 @@ type AdminView struct {
 
 // Detail returns one application for review.
 func (s *Service) Detail(ctx context.Context, accountID uuid.UUID) (AdminView, error) {
-	acc, err := s.Q.GetAccount(ctx, accountID)
+	acc, err := auth.Account(ctx, s.Q, accountID)
 	if err != nil {
 		return AdminView{}, err
 	}
@@ -113,16 +114,14 @@ func (s *Service) Decide(ctx context.Context, actor Actor, accountID uuid.UUID, 
 	var acc store.Account
 	err := db.InTx(ctx, s.Pool, func(tx pgx.Tx) error {
 		q := s.Q.WithTx(tx)
-		before, err := q.GetAccount(ctx, accountID)
+		before, err := auth.Account(ctx, q, accountID)
 		if err != nil {
 			return err
 		}
 		if before.Role != store.AccountRoleSELLER {
 			return httpx.ErrNotFound
 		}
-		acc, err = q.SetApproval(ctx, store.SetApprovalParams{
-			ID: accountID, Approval: to, ApprovalReason: ptr(d.Reason), FromStates: []string{"SUBMITTED", "UNDER_REVIEW"},
-		})
+		acc, err = auth.MoveApproval(ctx, q, accountID, to, ptr(d.Reason), "SUBMITTED", "UNDER_REVIEW")
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotPending
 		}
@@ -132,13 +131,9 @@ func (s *Service) Decide(ctx context.Context, actor Actor, accountID uuid.UUID, 
 		if err := q.DecideSellerApplication(ctx, store.DecideSellerApplicationParams{AccountID: accountID, DecidedBy: &actor.ID}); err != nil {
 			return err
 		}
-		auditID, _ := uuid.NewV7()
-		b, _ := json.Marshal(map[string]string{"approval": string(before.Approval)})
-		a, _ := json.Marshal(map[string]string{"approval": string(to), "reason": d.Reason})
-		if err := q.InsertAudit(ctx, store.InsertAuditParams{
-			ID: auditID, ActorID: &actor.ID, Action: "seller.application_decided", TargetType: "account",
-			TargetID: accountID.String(), Before: b, After: a, Ip: parseIP(actor.IP),
-		}); err != nil {
+		if err := audit.Record(ctx, q, audit.Entry{Actor: actor.ID, Action: "seller.application_decided", TargetType: "account", TargetID: accountID.String(),
+			Before: map[string]string{"approval": string(before.Approval)}, After: map[string]string{"approval": string(to), "reason": d.Reason},
+			IP: parseIP(actor.IP)}); err != nil {
 			return err
 		}
 		_, err = outbox.Add(ctx, tx, "account.approval_changed", accountID.String(),
