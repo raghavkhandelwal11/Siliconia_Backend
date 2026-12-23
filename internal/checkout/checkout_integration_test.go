@@ -23,6 +23,7 @@ import (
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 
@@ -763,6 +764,47 @@ func TestSellerFulfilmentTimelineAndInvoice(t *testing.T) {
 	want := "CONFIRMED/BUYER,PACKED/SELLER,SHIPPED/SELLER,"
 	if !strings.HasPrefix(got, want) || !strings.HasSuffix(got, "DELIVERED/COURIER") || so["hasInvoice"] != true || so["canCancel"] != false {
 		t.Fatalf("timeline: %v (want %s) %v", steps, want, so)
+	}
+}
+
+// Two courier updates can overlap: the one that starts first may have to wait
+// for the other. The timeline lists them as they happened, not as they started.
+func TestTimelineOrderWhenCourierUpdatesOverlap(t *testing.T) {
+	e := setup(t)
+	bank, _, _ := e.listed("Volt Store", "Volt Cell", 279900, 5)
+	b, addr := e.buyer("9876544444")
+	o := e.placeCOD(b, addr, bank, "key-overlap-01")
+	subID := uuid.MustParse(subOrder(o)["id"].(string))
+
+	move := func(tx pgx.Tx, status string) {
+		t.Helper()
+		if _, err := tx.Exec(e.ctx, `UPDATE sub_orders SET status = $2::sub_status WHERE id = $1`, subID, status); err != nil {
+			t.Fatal(err)
+		}
+	}
+	delivered, err := e.pool.Begin(e.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = delivered.Rollback(e.ctx) }()
+	if _, err := delivered.Exec(e.ctx, `SELECT now()`); err != nil { // fixes its start time
+		t.Fatal(err)
+	}
+	if err := pgx.BeginFunc(e.ctx, e.pool, func(tx pgx.Tx) error { move(tx, "OUT_FOR_DELIVERY"); return nil }); err != nil {
+		t.Fatal(err)
+	}
+	move(delivered, "DELIVERED")
+	if err := delivered.Commit(e.ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	_, o = b.do("GET", "/orders/"+o["id"].(string), nil, false)
+	var steps []string
+	for _, ev := range subOrder(o)["events"].([]any) {
+		steps = append(steps, ev.(map[string]any)["status"].(string))
+	}
+	if got := strings.Join(steps, ","); got != "CONFIRMED,OUT_FOR_DELIVERY,DELIVERED" {
+		t.Fatalf("timeline out of order: %s", got)
 	}
 }
 
