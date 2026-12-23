@@ -15,9 +15,9 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/electrons"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/launch"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/payment"
-	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/pdp"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/httpx"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/shipping"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/store"
@@ -61,14 +61,14 @@ type Service struct {
 
 // Rules are the settings an order snapshots (LLD 4.7).
 type Rules struct {
-	Electrons   pdp.ElectronRules `json:"electrons"`
-	CODMaxPaise int64             `json:"codMaxPaise"`
-	HoldMinutes int64             `json:"holdMinutes"`
-	ReturnDays  int64             `json:"returnDays"`
+	Electrons   electrons.Rules `json:"electrons"`
+	CODMaxPaise int64           `json:"codMaxPaise"`
+	HoldMinutes int64           `json:"holdMinutes"`
+	ReturnDays  int64           `json:"returnDays"`
 }
 
 func (s *Service) rules(ctx context.Context, q *store.Queries) Rules {
-	r := Rules{Electrons: pdp.Rules(ctx, q), CODMaxPaise: 800000, HoldMinutes: 10, ReturnDays: 7}
+	r := Rules{Electrons: electrons.LoadRules(ctx, q), CODMaxPaise: 800000, HoldMinutes: 10, ReturnDays: 7}
 	for key, dst := range map[string]*int64{"cod.max_order_paise": &r.CODMaxPaise, "checkout.hold_minutes": &r.HoldMinutes, "returns.window_days": &r.ReturnDays} {
 		if c, err := q.GetConfig(ctx, key); err == nil {
 			var n int64

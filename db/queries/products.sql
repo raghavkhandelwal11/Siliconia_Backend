@@ -66,12 +66,6 @@ ON CONFLICT (id) DO UPDATE SET sku = EXCLUDED.sku, attrs = EXCLUDED.attrs, mrp_p
 WHERE variants.product_id = EXCLUDED.product_id
 RETURNING *;
 
--- name: SetSellerStock :exec
--- Sets on-hand quantity; the CHECK refuses going below what is reserved or sold.
-INSERT INTO inventory_lots (id, variant_id, owner_seller_id, kind, quantity)
-VALUES ($1, $2, $3, 'SELLER', $4)
-ON CONFLICT (variant_id) WHERE kind = 'SELLER' DO UPDATE SET quantity = EXCLUDED.quantity;
-
 -- name: DeleteVariantsExcept :many
 -- Removes variants left out of an edit, unless stock was ever reserved or sold.
 DELETE FROM variants v
@@ -113,3 +107,8 @@ FROM products p
 JOIN accounts a ON a.id = p.seller_id AND a.status = 'ACTIVE' AND a.approval = 'APPROVED'
 JOIN seller_profiles sp ON sp.account_id = p.seller_id
 WHERE p.id = $1 AND p.status = 'ACTIVE';
+
+-- name: RefreshProductRating :exec
+UPDATE products p SET rating_count = r.n, rating_avg = coalesce(r.avg, 0)
+FROM (SELECT count(*)::int AS n, round(avg(rating), 2) AS avg FROM reviews WHERE product_id = $1 AND status = 'PUBLISHED') r
+WHERE p.id = $1;

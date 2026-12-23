@@ -11,11 +11,6 @@ INSERT INTO reviews (id, order_item_id, product_id, account_id, rating, title, b
 INSERT INTO review_photos (review_id, upload_id, position)
 SELECT @review_id, u.id, @position FROM uploads u WHERE u.id = @upload_id AND u.owner_id = @owner_id AND u.purpose = 'REVIEW_IMAGE';
 
--- name: RefreshProductRating :exec
-UPDATE products p SET rating_count = r.n, rating_avg = coalesce(r.avg, 0)
-FROM (SELECT count(*)::int AS n, round(avg(rating), 2) AS avg FROM reviews WHERE product_id = $1 AND status = 'PUBLISHED') r
-WHERE p.id = $1;
-
 -- name: ListProductReviews :many
 SELECT r.id, r.rating, r.title, r.body, r.helpful_count, r.created_at, a.name AS author,
   coalesce((SELECT array_agg(u.storage_key ORDER BY ph.position) FROM review_photos ph JOIN uploads u ON u.id = ph.upload_id WHERE ph.review_id = r.id), '{}')::text[] AS photos

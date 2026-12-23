@@ -23,9 +23,6 @@ RETURNING *;
 -- name: DeleteAddress :execrows
 DELETE FROM addresses WHERE id = $1 AND account_id = $2;
 
--- name: LockCart :one
-SELECT * FROM carts WHERE account_id = $1 FOR UPDATE;
-
 -- name: CheckoutLines :many
 -- Cart lines with what an order item snapshots (seller lot, GST, commission).
 SELECT ci.variant_id, ci.qty, v.price_paise, v.mrp_paise, v.attrs,
@@ -45,21 +42,6 @@ LEFT JOIN inventory_lots l ON l.variant_id = v.id AND l.kind = 'SELLER'
 WHERE ci.cart_id = $1
 ORDER BY sp.store_name, p.seller_id, ci.added_at;
 
--- name: ReserveStock :one
--- Never oversells: 0 rows means someone else took the stock (LLD 8.3).
-UPDATE inventory_lots SET reserved = reserved + @qty::int
-WHERE id = @id AND quantity - reserved - sold >= @qty::int
-RETURNING id;
-
--- name: CommitReservedStock :exec
-UPDATE inventory_lots SET reserved = reserved - @qty::int, sold = sold + @qty::int WHERE id = @id;
-
--- name: ReleaseReservedStock :exec
-UPDATE inventory_lots SET reserved = greatest(reserved - @qty::int, 0) WHERE id = @id;
-
--- name: ClearCart :exec
-DELETE FROM cart_items WHERE cart_id = $1;
-
 -- name: CreateOrder :one
 INSERT INTO orders (id, number, buyer_id, address, status, item_total_paise, mrp_total_paise, shipping_paise, payable_paise,
                     pay_method, rules_snapshot, expires_at, confirmed_at, is_synthetic)
@@ -78,9 +60,6 @@ VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15);
 -- name: SetOrderPayment :exec
 UPDATE orders SET payment_id = $2 WHERE id = $1;
 
--- name: GetOrder :one
-SELECT * FROM orders WHERE id = $1;
-
 -- name: GetOrderForUpdate :one
 SELECT * FROM orders WHERE id = $1 FOR UPDATE;
 
@@ -95,13 +74,6 @@ SELECT o.id, o.number, o.status, o.payable_paise, o.placed_at, o.pay_method,
        (SELECT count(*) FROM sub_orders s JOIN order_items i ON i.sub_order_id = s.id WHERE s.order_id = o.id)::int AS item_count,
        coalesce((SELECT i.cover_key FROM sub_orders s JOIN order_items i ON i.sub_order_id = s.id WHERE s.order_id = o.id LIMIT 1), '')::text AS cover_key
 FROM orders o WHERE o.buyer_id = $1 ORDER BY o.placed_at DESC LIMIT 100;
-
--- name: ListSubOrders :many
-SELECT s.*, sp.store_name FROM sub_orders s JOIN seller_profiles sp ON sp.account_id = s.seller_id
-WHERE s.order_id = $1 ORDER BY sp.store_name, s.replaces_item_id IS NOT NULL, s.id;
-
--- name: ListOrderItems :many
-SELECT i.* FROM order_items i JOIN sub_orders s ON s.id = i.sub_order_id WHERE s.order_id = $1 ORDER BY i.id;
 
 -- name: ConfirmOrder :exec
 UPDATE orders SET status = 'CONFIRMED', confirmed_at = now() WHERE id = $1;
@@ -126,3 +98,15 @@ SELECT * FROM idempotency_keys WHERE account_id = $1 AND route = $2 AND key = $3
 
 -- name: FinishIdempotency :exec
 UPDATE idempotency_keys SET status_code = $4, response = $5 WHERE account_id = $1 AND route = $2 AND key = $3;
+
+-- name: SetOrderExtras :exec
+UPDATE orders SET electrons_used = $2, is_member_at_order = $3, contains_launch_deal = $4 WHERE id = $1;
+
+-- name: SetItemElectrons :exec
+UPDATE order_items SET electrons_spent = $2, electrons_earned = $3 WHERE id = $1;
+
+-- name: SetItemEarned :exec
+UPDATE order_items SET electrons_earned = $2 WHERE id = $1;
+
+-- name: SetItemLaunch :exec
+UPDATE order_items SET price_type = $2, launch_id = $3, launch_claim_id = $4 WHERE id = $1;

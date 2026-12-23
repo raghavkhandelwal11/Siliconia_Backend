@@ -220,7 +220,7 @@ func main() {
 		log.Info("retention purge", "deleted", n)
 		return err
 	})
-	mux.HandleFunc(jobs.TypeDemoOverdue, func(ctx context.Context, _ *asynq.Task) error { return q.OverdueDemos(ctx) })
+	mux.HandleFunc(jobs.TypeDemoOverdue, func(ctx context.Context, _ *asynq.Task) error { return programmes.MarkOverdue(ctx, q) })
 	mux.HandleFunc(jobs.TypeLaunchTick, func(ctx context.Context, _ *asynq.Task) error { return launches.Tick(ctx) })
 	mux.HandleFunc(jobs.TypeLaunchAdmit, func(ctx context.Context, _ *asynq.Task) error { return launches.Admit(ctx) })
 

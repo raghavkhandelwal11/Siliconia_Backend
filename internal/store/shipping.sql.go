@@ -37,6 +37,49 @@ func (q *Queries) AddTrackingEvent(ctx context.Context, arg AddTrackingEventPara
 	return err
 }
 
+const createDemoShipment = `-- name: CreateDemoShipment :one
+INSERT INTO shipments (id, demo_request_id, kind, ref, provider, awb, status, eta) VALUES ($1, $2, 'DEMO', $3, $4, $5, $6, $7) RETURNING id, sub_order_id, kind, ref, provider, awb, status, eta, cod_amount_paise, last_event_at, created_at, updated_at, demo_request_id
+`
+
+type CreateDemoShipmentParams struct {
+	ID            uuid.UUID  `json:"id"`
+	DemoRequestID *uuid.UUID `json:"demoRequestId"`
+	Ref           string     `json:"ref"`
+	Provider      string     `json:"provider"`
+	Awb           string     `json:"awb"`
+	Status        string     `json:"status"`
+	Eta           *time.Time `json:"eta"`
+}
+
+func (q *Queries) CreateDemoShipment(ctx context.Context, arg CreateDemoShipmentParams) (Shipment, error) {
+	row := q.db.QueryRow(ctx, createDemoShipment,
+		arg.ID,
+		arg.DemoRequestID,
+		arg.Ref,
+		arg.Provider,
+		arg.Awb,
+		arg.Status,
+		arg.Eta,
+	)
+	var i Shipment
+	err := row.Scan(
+		&i.ID,
+		&i.SubOrderID,
+		&i.Kind,
+		&i.Ref,
+		&i.Provider,
+		&i.Awb,
+		&i.Status,
+		&i.Eta,
+		&i.CodAmountPaise,
+		&i.LastEventAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.DemoRequestID,
+	)
+	return i, err
+}
+
 const createShipment = `-- name: CreateShipment :one
 INSERT INTO shipments (id, sub_order_id, kind, ref, provider, awb, status, eta, cod_amount_paise)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
@@ -132,33 +175,6 @@ func (q *Queries) GetShipmentByAWBForUpdate(ctx context.Context, awb string) (Sh
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.DemoRequestID,
-	)
-	return i, err
-}
-
-const getSubOrder = `-- name: GetSubOrder :one
-SELECT id, order_id, seller_id, status, subtotal_paise, invoice_no, delivered_at, return_window_ends_at, settled_at, version, cod_collected_paise, cancel_reason, cancelled_by, invoiced_at, replaces_item_id FROM sub_orders WHERE id = $1
-`
-
-func (q *Queries) GetSubOrder(ctx context.Context, id uuid.UUID) (SubOrder, error) {
-	row := q.db.QueryRow(ctx, getSubOrder, id)
-	var i SubOrder
-	err := row.Scan(
-		&i.ID,
-		&i.OrderID,
-		&i.SellerID,
-		&i.Status,
-		&i.SubtotalPaise,
-		&i.InvoiceNo,
-		&i.DeliveredAt,
-		&i.ReturnWindowEndsAt,
-		&i.SettledAt,
-		&i.Version,
-		&i.CodCollectedPaise,
-		&i.CancelReason,
-		&i.CancelledBy,
-		&i.InvoicedAt,
-		&i.ReplacesItemID,
 	)
 	return i, err
 }
@@ -283,79 +299,6 @@ func (q *Queries) ListOrderTracking(ctx context.Context, orderID uuid.UUID) ([]L
 		return nil, err
 	}
 	return items, nil
-}
-
-const markSubOrderDelivered = `-- name: MarkSubOrderDelivered :one
-UPDATE sub_orders SET status = 'DELIVERED', delivered_at = $1, return_window_ends_at = $2,
-  cod_collected_paise = $3, version = version + 1
-WHERE id = $4 RETURNING id, order_id, seller_id, status, subtotal_paise, invoice_no, delivered_at, return_window_ends_at, settled_at, version, cod_collected_paise, cancel_reason, cancelled_by, invoiced_at, replaces_item_id
-`
-
-type MarkSubOrderDeliveredParams struct {
-	DeliveredAt        *time.Time `json:"deliveredAt"`
-	ReturnWindowEndsAt *time.Time `json:"returnWindowEndsAt"`
-	CodCollectedPaise  int64      `json:"codCollectedPaise"`
-	ID                 uuid.UUID  `json:"id"`
-}
-
-func (q *Queries) MarkSubOrderDelivered(ctx context.Context, arg MarkSubOrderDeliveredParams) (SubOrder, error) {
-	row := q.db.QueryRow(ctx, markSubOrderDelivered,
-		arg.DeliveredAt,
-		arg.ReturnWindowEndsAt,
-		arg.CodCollectedPaise,
-		arg.ID,
-	)
-	var i SubOrder
-	err := row.Scan(
-		&i.ID,
-		&i.OrderID,
-		&i.SellerID,
-		&i.Status,
-		&i.SubtotalPaise,
-		&i.InvoiceNo,
-		&i.DeliveredAt,
-		&i.ReturnWindowEndsAt,
-		&i.SettledAt,
-		&i.Version,
-		&i.CodCollectedPaise,
-		&i.CancelReason,
-		&i.CancelledBy,
-		&i.InvoicedAt,
-		&i.ReplacesItemID,
-	)
-	return i, err
-}
-
-const setSubOrderStatus = `-- name: SetSubOrderStatus :one
-UPDATE sub_orders SET status = $2, version = version + 1 WHERE id = $1 RETURNING id, order_id, seller_id, status, subtotal_paise, invoice_no, delivered_at, return_window_ends_at, settled_at, version, cod_collected_paise, cancel_reason, cancelled_by, invoiced_at, replaces_item_id
-`
-
-type SetSubOrderStatusParams struct {
-	ID     uuid.UUID `json:"id"`
-	Status SubStatus `json:"status"`
-}
-
-func (q *Queries) SetSubOrderStatus(ctx context.Context, arg SetSubOrderStatusParams) (SubOrder, error) {
-	row := q.db.QueryRow(ctx, setSubOrderStatus, arg.ID, arg.Status)
-	var i SubOrder
-	err := row.Scan(
-		&i.ID,
-		&i.OrderID,
-		&i.SellerID,
-		&i.Status,
-		&i.SubtotalPaise,
-		&i.InvoiceNo,
-		&i.DeliveredAt,
-		&i.ReturnWindowEndsAt,
-		&i.SettledAt,
-		&i.Version,
-		&i.CodCollectedPaise,
-		&i.CancelReason,
-		&i.CancelledBy,
-		&i.InvoicedAt,
-		&i.ReplacesItemID,
-	)
-	return i, err
 }
 
 const updateShipmentStatus = `-- name: UpdateShipmentStatus :exec

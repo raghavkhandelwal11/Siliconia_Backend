@@ -42,21 +42,6 @@ WHERE id = @id AND status IN ('PICKED_UP', 'PICKUP_SCHEDULED') RETURNING *;
 UPDATE return_requests SET status = 'REPLACEMENT_SHIPPED', updated_at = now()
 WHERE replacement_sub_order_id = $1 AND status = 'RECEIVED';
 
--- name: SetOrderItemStatus :exec
-UPDATE order_items SET status = $2 WHERE id = $1;
-
--- name: CreateReplacementSubOrder :one
-INSERT INTO sub_orders (id, order_id, seller_id, status, subtotal_paise, replaces_item_id)
-VALUES ($1, $2, $3, 'CONFIRMED', 0, $4) RETURNING *;
-
--- name: CopyItemAsReplacement :exec
--- The replacement unit ships at zero value; tax was charged on the original.
-INSERT INTO order_items (id, sub_order_id, variant_id, lot_id, price_type, product_name, product_slug, variant_attrs, cover_key,
-  qty, unit_mrp_paise, unit_price_paise, line_total_paise, gst_rate_bps, hsn, commission_bps)
-SELECT @new_id::uuid, @sub_order_id::uuid, src.variant_id, src.lot_id, src.price_type, src.product_name, src.product_slug,
-  src.variant_attrs, src.cover_key, src.qty, src.unit_mrp_paise, 0, 0, src.gst_rate_bps, src.hsn, 0
-FROM order_items src WHERE src.id = @item_id::uuid;
-
 -- name: ListBuyerReturns :many
 SELECT r.*, i.product_name, i.variant_attrs, i.cover_key, i.qty, o.number AS order_number, o.id AS order_id, sh.awb
 FROM return_requests r
@@ -78,8 +63,3 @@ ORDER BY r.created_at DESC LIMIT 200;
 
 -- name: ListOrderReturns :many
 SELECT * FROM return_requests WHERE sub_order_id IN (SELECT id FROM sub_orders WHERE order_id = $1) ORDER BY created_at;
-
--- name: GetSellerPickup :one
-SELECT sp.store_name, sp.pickup_address, a.phone_e164 FROM seller_profiles sp JOIN accounts a ON a.id = sp.account_id
-WHERE sp.account_id = $1;
-

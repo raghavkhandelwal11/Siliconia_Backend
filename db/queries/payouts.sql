@@ -54,9 +54,6 @@ SELECT * FROM payouts WHERE provider_ref = $1 FOR UPDATE;
 -- name: FinishPayout :exec
 UPDATE payouts SET status = $2, bank_ref = $3, failure_reason = $4, updated_at = now() WHERE id = $1;
 
--- name: SettlePayoutSubOrders :exec
-UPDATE sub_orders SET settled_at = now() WHERE id IN (SELECT sub_order_id FROM payout_lines WHERE payout_id = $1);
-
 -- name: ReleasePayoutClaims :exec
 DELETE FROM payout_claims WHERE payout_id = $1;
 
@@ -70,14 +67,6 @@ WHERE l.payout_id = @payout_id AND (p.seller_id = @seller_id OR @admin::bool) OR
 
 -- name: GetPayout :one
 SELECT * FROM payouts WHERE id = $1;
-
--- name: RefreshVerifiedTags :execrows
--- Rolling 12-month delivered, kept sales; verified at ₹4,00,000 (A-13).
-UPDATE seller_profiles sp SET rolling_12m_sales_paise = t.sales, verified_tag = t.sales >= @threshold::bigint
-FROM (SELECT p.account_id, coalesce((SELECT sum(i.line_total_paise) FROM sub_orders s JOIN order_items i ON i.sub_order_id = s.id
-        WHERE s.seller_id = p.account_id AND s.status = 'DELIVERED' AND i.status IN ('ACTIVE', 'REPLACED') AND s.delivered_at > now() - interval '365 days'), 0)::bigint AS sales
-      FROM seller_profiles p) t
-WHERE sp.account_id = t.account_id AND (sp.rolling_12m_sales_paise <> t.sales OR sp.verified_tag <> (t.sales >= @threshold::bigint));
 
 -- name: CapturedOn :many
 SELECT ref, amount_paise FROM payments WHERE status = 'CAPTURED' AND captured_at >= @day_start AND captured_at < @day_end;

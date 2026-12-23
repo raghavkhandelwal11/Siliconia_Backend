@@ -47,6 +47,124 @@ func (q *Queries) CancelSubOrder(ctx context.Context, arg CancelSubOrderParams) 
 	return i, err
 }
 
+const copyItemAsReplacement = `-- name: CopyItemAsReplacement :exec
+INSERT INTO order_items (id, sub_order_id, variant_id, lot_id, price_type, product_name, product_slug, variant_attrs, cover_key,
+  qty, unit_mrp_paise, unit_price_paise, line_total_paise, gst_rate_bps, hsn, commission_bps)
+SELECT $1::uuid, $2::uuid, src.variant_id, src.lot_id, src.price_type, src.product_name, src.product_slug,
+  src.variant_attrs, src.cover_key, src.qty, src.unit_mrp_paise, 0, 0, src.gst_rate_bps, src.hsn, 0
+FROM order_items src WHERE src.id = $3::uuid
+`
+
+type CopyItemAsReplacementParams struct {
+	NewID      uuid.UUID `json:"newId"`
+	SubOrderID uuid.UUID `json:"subOrderId"`
+	ItemID     uuid.UUID `json:"itemId"`
+}
+
+// The replacement unit ships at zero value; tax was charged on the original.
+func (q *Queries) CopyItemAsReplacement(ctx context.Context, arg CopyItemAsReplacementParams) error {
+	_, err := q.db.Exec(ctx, copyItemAsReplacement, arg.NewID, arg.SubOrderID, arg.ItemID)
+	return err
+}
+
+const createReplacementSubOrder = `-- name: CreateReplacementSubOrder :one
+INSERT INTO sub_orders (id, order_id, seller_id, status, subtotal_paise, replaces_item_id)
+VALUES ($1, $2, $3, 'CONFIRMED', 0, $4) RETURNING id, order_id, seller_id, status, subtotal_paise, invoice_no, delivered_at, return_window_ends_at, settled_at, version, cod_collected_paise, cancel_reason, cancelled_by, invoiced_at, replaces_item_id
+`
+
+type CreateReplacementSubOrderParams struct {
+	ID             uuid.UUID  `json:"id"`
+	OrderID        uuid.UUID  `json:"orderId"`
+	SellerID       uuid.UUID  `json:"sellerId"`
+	ReplacesItemID *uuid.UUID `json:"replacesItemId"`
+}
+
+func (q *Queries) CreateReplacementSubOrder(ctx context.Context, arg CreateReplacementSubOrderParams) (SubOrder, error) {
+	row := q.db.QueryRow(ctx, createReplacementSubOrder,
+		arg.ID,
+		arg.OrderID,
+		arg.SellerID,
+		arg.ReplacesItemID,
+	)
+	var i SubOrder
+	err := row.Scan(
+		&i.ID,
+		&i.OrderID,
+		&i.SellerID,
+		&i.Status,
+		&i.SubtotalPaise,
+		&i.InvoiceNo,
+		&i.DeliveredAt,
+		&i.ReturnWindowEndsAt,
+		&i.SettledAt,
+		&i.Version,
+		&i.CodCollectedPaise,
+		&i.CancelReason,
+		&i.CancelledBy,
+		&i.InvoicedAt,
+		&i.ReplacesItemID,
+	)
+	return i, err
+}
+
+const getOrder = `-- name: GetOrder :one
+SELECT id, number, buyer_id, address, status, item_total_paise, mrp_total_paise, shipping_paise, electrons_used, payable_paise, pay_method, payment_id, is_member_at_order, contains_launch_deal, rules_snapshot, expires_at, placed_at, confirmed_at, is_synthetic FROM orders WHERE id = $1
+`
+
+func (q *Queries) GetOrder(ctx context.Context, id uuid.UUID) (Order, error) {
+	row := q.db.QueryRow(ctx, getOrder, id)
+	var i Order
+	err := row.Scan(
+		&i.ID,
+		&i.Number,
+		&i.BuyerID,
+		&i.Address,
+		&i.Status,
+		&i.ItemTotalPaise,
+		&i.MrpTotalPaise,
+		&i.ShippingPaise,
+		&i.ElectronsUsed,
+		&i.PayablePaise,
+		&i.PayMethod,
+		&i.PaymentID,
+		&i.IsMemberAtOrder,
+		&i.ContainsLaunchDeal,
+		&i.RulesSnapshot,
+		&i.ExpiresAt,
+		&i.PlacedAt,
+		&i.ConfirmedAt,
+		&i.IsSynthetic,
+	)
+	return i, err
+}
+
+const getSubOrder = `-- name: GetSubOrder :one
+SELECT id, order_id, seller_id, status, subtotal_paise, invoice_no, delivered_at, return_window_ends_at, settled_at, version, cod_collected_paise, cancel_reason, cancelled_by, invoiced_at, replaces_item_id FROM sub_orders WHERE id = $1
+`
+
+func (q *Queries) GetSubOrder(ctx context.Context, id uuid.UUID) (SubOrder, error) {
+	row := q.db.QueryRow(ctx, getSubOrder, id)
+	var i SubOrder
+	err := row.Scan(
+		&i.ID,
+		&i.OrderID,
+		&i.SellerID,
+		&i.Status,
+		&i.SubtotalPaise,
+		&i.InvoiceNo,
+		&i.DeliveredAt,
+		&i.ReturnWindowEndsAt,
+		&i.SettledAt,
+		&i.Version,
+		&i.CodCollectedPaise,
+		&i.CancelReason,
+		&i.CancelledBy,
+		&i.InvoicedAt,
+		&i.ReplacesItemID,
+	)
+	return i, err
+}
+
 const getSubOrderDetail = `-- name: GetSubOrderDetail :one
 SELECT s.id, s.order_id, s.seller_id, s.status, s.subtotal_paise, s.invoice_no, s.delivered_at, s.return_window_ends_at, s.settled_at, s.version, s.cod_collected_paise, s.cancel_reason, s.cancelled_by, s.invoiced_at, s.replaces_item_id, o.number, o.placed_at, o.pay_method, o.address, o.buyer_id, o.payment_id, o.is_synthetic,
        sp.store_name, sp.legal_name, sp.gstin, sp.pickup_address
@@ -146,6 +264,52 @@ func (q *Queries) GetSubOrderForUpdate(ctx context.Context, id uuid.UUID) (SubOr
 	return i, err
 }
 
+const listOrderItems = `-- name: ListOrderItems :many
+SELECT i.id, i.sub_order_id, i.variant_id, i.lot_id, i.price_type, i.launch_id, i.launch_claim_id, i.product_name, i.product_slug, i.variant_attrs, i.cover_key, i.qty, i.unit_mrp_paise, i.unit_price_paise, i.line_total_paise, i.gst_rate_bps, i.hsn, i.commission_bps, i.electrons_spent, i.electrons_earned, i.status FROM order_items i JOIN sub_orders s ON s.id = i.sub_order_id WHERE s.order_id = $1 ORDER BY i.id
+`
+
+func (q *Queries) ListOrderItems(ctx context.Context, orderID uuid.UUID) ([]OrderItem, error) {
+	rows, err := q.db.Query(ctx, listOrderItems, orderID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []OrderItem{}
+	for rows.Next() {
+		var i OrderItem
+		if err := rows.Scan(
+			&i.ID,
+			&i.SubOrderID,
+			&i.VariantID,
+			&i.LotID,
+			&i.PriceType,
+			&i.LaunchID,
+			&i.LaunchClaimID,
+			&i.ProductName,
+			&i.ProductSlug,
+			&i.VariantAttrs,
+			&i.CoverKey,
+			&i.Qty,
+			&i.UnitMrpPaise,
+			&i.UnitPricePaise,
+			&i.LineTotalPaise,
+			&i.GstRateBps,
+			&i.Hsn,
+			&i.CommissionBps,
+			&i.ElectronsSpent,
+			&i.ElectronsEarned,
+			&i.Status,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSubOrderEvents = `-- name: ListSubOrderEvents :many
 SELECT e.sub_order_id, e.status, e.actor, e.note, e.at FROM sub_order_events e
 JOIN sub_orders s ON s.id = e.sub_order_id WHERE s.order_id = $1 ORDER BY e.at, e.id
@@ -231,29 +395,106 @@ func (q *Queries) ListSubOrderItems(ctx context.Context, subOrderID uuid.UUID) (
 	return items, nil
 }
 
-const nextInvoiceNumber = `-- name: NextInvoiceNumber :one
-UPDATE seller_profiles SET invoice_counter = invoice_counter + 1 WHERE account_id = $1 RETURNING invoice_counter
+const listSubOrders = `-- name: ListSubOrders :many
+SELECT s.id, s.order_id, s.seller_id, s.status, s.subtotal_paise, s.invoice_no, s.delivered_at, s.return_window_ends_at, s.settled_at, s.version, s.cod_collected_paise, s.cancel_reason, s.cancelled_by, s.invoiced_at, s.replaces_item_id, sp.store_name FROM sub_orders s JOIN seller_profiles sp ON sp.account_id = s.seller_id
+WHERE s.order_id = $1 ORDER BY sp.store_name, s.replaces_item_id IS NOT NULL, s.id
 `
 
-func (q *Queries) NextInvoiceNumber(ctx context.Context, accountID uuid.UUID) (int32, error) {
-	row := q.db.QueryRow(ctx, nextInvoiceNumber, accountID)
-	var invoice_counter int32
-	err := row.Scan(&invoice_counter)
-	return invoice_counter, err
+type ListSubOrdersRow struct {
+	ID                 uuid.UUID  `json:"id"`
+	OrderID            uuid.UUID  `json:"orderId"`
+	SellerID           uuid.UUID  `json:"sellerId"`
+	Status             SubStatus  `json:"status"`
+	SubtotalPaise      int64      `json:"subtotalPaise"`
+	InvoiceNo          *string    `json:"invoiceNo"`
+	DeliveredAt        *time.Time `json:"deliveredAt"`
+	ReturnWindowEndsAt *time.Time `json:"returnWindowEndsAt"`
+	SettledAt          *time.Time `json:"settledAt"`
+	Version            int32      `json:"version"`
+	CodCollectedPaise  int64      `json:"codCollectedPaise"`
+	CancelReason       *string    `json:"cancelReason"`
+	CancelledBy        *string    `json:"cancelledBy"`
+	InvoicedAt         *time.Time `json:"invoicedAt"`
+	ReplacesItemID     *uuid.UUID `json:"replacesItemId"`
+	StoreName          string     `json:"storeName"`
 }
 
-const returnSoldStock = `-- name: ReturnSoldStock :exec
-UPDATE inventory_lots SET sold = sold - $1::int WHERE id = $2 AND sold >= $1::int
+func (q *Queries) ListSubOrders(ctx context.Context, orderID uuid.UUID) ([]ListSubOrdersRow, error) {
+	rows, err := q.db.Query(ctx, listSubOrders, orderID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSubOrdersRow{}
+	for rows.Next() {
+		var i ListSubOrdersRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.OrderID,
+			&i.SellerID,
+			&i.Status,
+			&i.SubtotalPaise,
+			&i.InvoiceNo,
+			&i.DeliveredAt,
+			&i.ReturnWindowEndsAt,
+			&i.SettledAt,
+			&i.Version,
+			&i.CodCollectedPaise,
+			&i.CancelReason,
+			&i.CancelledBy,
+			&i.InvoicedAt,
+			&i.ReplacesItemID,
+			&i.StoreName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const markSubOrderDelivered = `-- name: MarkSubOrderDelivered :one
+UPDATE sub_orders SET status = 'DELIVERED', delivered_at = $1, return_window_ends_at = $2,
+  cod_collected_paise = $3, version = version + 1
+WHERE id = $4 RETURNING id, order_id, seller_id, status, subtotal_paise, invoice_no, delivered_at, return_window_ends_at, settled_at, version, cod_collected_paise, cancel_reason, cancelled_by, invoiced_at, replaces_item_id
 `
 
-type ReturnSoldStockParams struct {
-	Qty int32     `json:"qty"`
-	ID  uuid.UUID `json:"id"`
+type MarkSubOrderDeliveredParams struct {
+	DeliveredAt        *time.Time `json:"deliveredAt"`
+	ReturnWindowEndsAt *time.Time `json:"returnWindowEndsAt"`
+	CodCollectedPaise  int64      `json:"codCollectedPaise"`
+	ID                 uuid.UUID  `json:"id"`
 }
 
-func (q *Queries) ReturnSoldStock(ctx context.Context, arg ReturnSoldStockParams) error {
-	_, err := q.db.Exec(ctx, returnSoldStock, arg.Qty, arg.ID)
-	return err
+func (q *Queries) MarkSubOrderDelivered(ctx context.Context, arg MarkSubOrderDeliveredParams) (SubOrder, error) {
+	row := q.db.QueryRow(ctx, markSubOrderDelivered,
+		arg.DeliveredAt,
+		arg.ReturnWindowEndsAt,
+		arg.CodCollectedPaise,
+		arg.ID,
+	)
+	var i SubOrder
+	err := row.Scan(
+		&i.ID,
+		&i.OrderID,
+		&i.SellerID,
+		&i.Status,
+		&i.SubtotalPaise,
+		&i.InvoiceNo,
+		&i.DeliveredAt,
+		&i.ReturnWindowEndsAt,
+		&i.SettledAt,
+		&i.Version,
+		&i.CodCollectedPaise,
+		&i.CancelReason,
+		&i.CancelledBy,
+		&i.InvoicedAt,
+		&i.ReplacesItemID,
+	)
+	return i, err
 }
 
 const sellerStatusCounts = `-- name: SellerStatusCounts :many
@@ -388,6 +629,20 @@ func (q *Queries) SetInvoice(ctx context.Context, arg SetInvoiceParams) error {
 	return err
 }
 
+const setOrderItemStatus = `-- name: SetOrderItemStatus :exec
+UPDATE order_items SET status = $2 WHERE id = $1
+`
+
+type SetOrderItemStatusParams struct {
+	ID     uuid.UUID `json:"id"`
+	Status string    `json:"status"`
+}
+
+func (q *Queries) SetOrderItemStatus(ctx context.Context, arg SetOrderItemStatusParams) error {
+	_, err := q.db.Exec(ctx, setOrderItemStatus, arg.ID, arg.Status)
+	return err
+}
+
 const setOrderItemsStatus = `-- name: SetOrderItemsStatus :exec
 UPDATE order_items SET status = $2 WHERE sub_order_id = $1 AND status = 'ACTIVE'
 `
@@ -399,6 +654,47 @@ type SetOrderItemsStatusParams struct {
 
 func (q *Queries) SetOrderItemsStatus(ctx context.Context, arg SetOrderItemsStatusParams) error {
 	_, err := q.db.Exec(ctx, setOrderItemsStatus, arg.SubOrderID, arg.Status)
+	return err
+}
+
+const setSubOrderStatus = `-- name: SetSubOrderStatus :one
+UPDATE sub_orders SET status = $2, version = version + 1 WHERE id = $1 RETURNING id, order_id, seller_id, status, subtotal_paise, invoice_no, delivered_at, return_window_ends_at, settled_at, version, cod_collected_paise, cancel_reason, cancelled_by, invoiced_at, replaces_item_id
+`
+
+type SetSubOrderStatusParams struct {
+	ID     uuid.UUID `json:"id"`
+	Status SubStatus `json:"status"`
+}
+
+func (q *Queries) SetSubOrderStatus(ctx context.Context, arg SetSubOrderStatusParams) (SubOrder, error) {
+	row := q.db.QueryRow(ctx, setSubOrderStatus, arg.ID, arg.Status)
+	var i SubOrder
+	err := row.Scan(
+		&i.ID,
+		&i.OrderID,
+		&i.SellerID,
+		&i.Status,
+		&i.SubtotalPaise,
+		&i.InvoiceNo,
+		&i.DeliveredAt,
+		&i.ReturnWindowEndsAt,
+		&i.SettledAt,
+		&i.Version,
+		&i.CodCollectedPaise,
+		&i.CancelReason,
+		&i.CancelledBy,
+		&i.InvoicedAt,
+		&i.ReplacesItemID,
+	)
+	return i, err
+}
+
+const settlePayoutSubOrders = `-- name: SettlePayoutSubOrders :exec
+UPDATE sub_orders SET settled_at = now() WHERE id IN (SELECT sub_order_id FROM payout_lines WHERE payout_id = $1)
+`
+
+func (q *Queries) SettlePayoutSubOrders(ctx context.Context, payoutID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, settlePayoutSubOrders, payoutID)
 	return err
 }
 

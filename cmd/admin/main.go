@@ -94,7 +94,7 @@ func main() {
 		if !ok {
 			fail(auth.ErrPhoneInvalid)
 		}
-		acc, err = q.GetAccountByPhoneRole(ctx, store.GetAccountByPhoneRoleParams{PhoneE164: &e164, Role: store.AccountRoleADMIN})
+		acc, err = auth.ByPhone(ctx, q, e164, store.AccountRoleADMIN)
 		if errors.Is(err, pgx.ErrNoRows) {
 			fail(errors.New("no admin with that number"))
 		} else if err != nil {

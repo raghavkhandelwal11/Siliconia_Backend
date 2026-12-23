@@ -447,17 +447,6 @@ func (q *Queries) ProductsOfWeek(ctx context.Context) ([]ProductsOfWeekRow, erro
 	return items, nil
 }
 
-const refreshProductRating = `-- name: RefreshProductRating :exec
-UPDATE products p SET rating_count = r.n, rating_avg = coalesce(r.avg, 0)
-FROM (SELECT count(*)::int AS n, round(avg(rating), 2) AS avg FROM reviews WHERE product_id = $1 AND status = 'PUBLISHED') r
-WHERE p.id = $1
-`
-
-func (q *Queries) RefreshProductRating(ctx context.Context, id uuid.UUID) error {
-	_, err := q.db.Exec(ctx, refreshProductRating, id)
-	return err
-}
-
 const replyFeedback = `-- name: ReplyFeedback :execrows
 UPDATE product_feedback f SET seller_reply = $3, replied_at = now()
 FROM products p WHERE f.id = $1 AND p.id = f.product_id AND p.seller_id = $2

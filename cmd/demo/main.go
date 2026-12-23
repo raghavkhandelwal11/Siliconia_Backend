@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/auth"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/launch"
 	"image"
 	"image/color"
@@ -158,14 +159,14 @@ func main() {
 	}
 	// Safe to run again: an existing demo store only gets what it is missing.
 	var seller uuid.UUID
-	if acc, err := q.GetAccountByPhoneRole(ctx, store.GetAccountByPhoneRoleParams{PhoneE164: ptr(demoPhone), Role: store.AccountRoleSELLER}); err == nil {
+	if acc, err := auth.ByPhone(ctx, q, demoPhone, store.AccountRoleSELLER); err == nil {
 		seller = acc.ID
 	} else if !errors.Is(err, pgx.ErrNoRows) {
 		fail(log, err)
 	} else {
 		seller, _ = uuid.NewV7()
 		now := time.Now()
-		if _, err := q.CreateAccount(ctx, store.CreateAccountParams{
+		if _, err := auth.CreateApproved(ctx, q, store.CreateAccountParams{
 			ID: seller, Role: store.AccountRoleSELLER, PhoneE164: ptr(demoPhone), PhoneVerifiedAt: &now,
 			Name: "Siliconics Demo Store", Approval: store.ApprovalStatusAPPROVED,
 		}); err != nil {

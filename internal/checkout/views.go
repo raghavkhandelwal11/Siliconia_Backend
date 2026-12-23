@@ -12,7 +12,11 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/orders"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/payment"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/httpx"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/returns"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/shipping"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/store"
 )
 
@@ -108,7 +112,7 @@ type OrderView struct {
 
 // Order returns one of the buyer's orders.
 func (s *Service) Order(ctx context.Context, buyer, id uuid.UUID) (OrderView, error) {
-	o, err := s.Q.GetOrder(ctx, id)
+	o, err := orders.Get(ctx, s.Q, id)
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && o.BuyerID != buyer) {
 		return OrderView{}, httpx.ErrNotFound
 	}
@@ -118,27 +122,23 @@ func (s *Service) Order(ctx context.Context, buyer, id uuid.UUID) (OrderView, er
 	v := OrderView{ID: o.ID, Number: o.Number, Status: o.Status, PayMethod: o.PayMethod, PlacedAt: o.PlacedAt, ExpiresAt: o.ExpiresAt,
 		ItemTotalPaise: o.ItemTotalPaise, MrpTotalPaise: o.MrpTotalPaise, ShippingPaise: o.ShippingPaise, PayablePaise: o.PayablePaise, SubOrders: []SubOrderView{}}
 	_ = json.Unmarshal(o.Address, &v.Address)
-	subs, err := s.Q.ListSubOrders(ctx, id)
+	subs, err := orders.PartsOf(ctx, s.Q, id)
 	if err != nil {
 		return OrderView{}, err
 	}
-	items, err := s.Q.ListOrderItems(ctx, id)
+	items, err := orders.ItemsOf(ctx, s.Q, id)
 	if err != nil {
 		return OrderView{}, err
 	}
-	shipments, err := s.Q.ListOrderShipments(ctx, id)
+	parcels, err := shipping.ParcelsOf(ctx, s.Q, id)
 	if err != nil {
 		return OrderView{}, err
 	}
-	tracking, err := s.Q.ListOrderTracking(ctx, id)
+	events, err := orders.HistoryOf(ctx, s.Q, id)
 	if err != nil {
 		return OrderView{}, err
 	}
-	events, err := s.Q.ListSubOrderEvents(ctx, id)
-	if err != nil {
-		return OrderView{}, err
-	}
-	rets, err := s.Q.ListOrderReturns(ctx, id)
+	rets, err := returns.Latest(ctx, s.Q, id)
 	if err != nil {
 		return OrderView{}, err
 	}
@@ -165,17 +165,14 @@ func (s *Service) Order(ctx context.Context, buyer, id uuid.UUID) (OrderView, er
 				sv.Events = append(sv.Events, Event{Status: string(e.Status), Actor: e.Actor, Note: note, At: e.At})
 			}
 		}
-		for _, sh := range shipments {
-			if sh.SubOrderID == nil || *sh.SubOrderID != sub.ID || sh.Kind != "FORWARD" || sh.Status == "CANCELLED" {
+		for _, p := range parcels {
+			if p.SubOrderID != sub.ID {
 				continue
 			}
-			view := &ShipmentView{AWB: sh.Awb, Courier: sh.Provider, Status: sh.Status, ETA: sh.Eta, Events: []TrackingEvent{}}
-			for _, t := range tracking {
-				if t.ShipmentID == sh.ID {
-					view.Events = append(view.Events, TrackingEvent{Status: t.Status, Location: t.Location, At: t.At})
-				}
+			sv.Shipment = &ShipmentView{AWB: p.AWB, Courier: p.Courier, Status: p.Status, ETA: p.ETA, Events: []TrackingEvent{}}
+			for _, t := range p.Scans {
+				sv.Shipment.Events = append(sv.Shipment.Events, TrackingEvent{Status: t.Status, Location: t.Location, At: t.At})
 			}
-			sv.Shipment = view
 		}
 		for _, it := range items {
 			if it.SubOrderID != sub.ID {
@@ -184,10 +181,8 @@ func (s *Service) Order(ctx context.Context, buyer, id uuid.UUID) (OrderView, er
 			iv := ItemView{ID: it.ID, Status: it.Status, Name: it.ProductName, Slug: it.ProductSlug, Qty: it.Qty, UnitPricePaise: it.UnitPricePaise, UnitMrpPaise: it.UnitMrpPaise,
 				LineTotalPaise: it.LineTotalPaise, Attrs: map[string]string{}}
 			_ = json.Unmarshal(it.VariantAttrs, &iv.Attrs)
-			for _, rr := range rets { // newest last wins
-				if rr.OrderItemID == it.ID {
-					iv.Return = &ItemReturn{ID: rr.ID, Number: rr.Number, Type: rr.Type, Status: rr.Status}
-				}
+			if r, ok := rets[it.ID]; ok {
+				iv.Return = &ItemReturn{ID: r.ID, Number: r.Number, Type: r.Type, Status: r.Status}
 			}
 			open := iv.Return != nil && iv.Return.Status != "REJECTED"
 			iv.CanReturn = it.Status == "ACTIVE" && !open && sub.Status == store.SubStatusDELIVERED &&
@@ -200,7 +195,7 @@ func (s *Service) Order(ctx context.Context, buyer, id uuid.UUID) (OrderView, er
 		v.SubOrders = append(v.SubOrders, sv)
 	}
 	if o.PaymentID != nil {
-		p, err := s.Q.GetPayment(ctx, *o.PaymentID)
+		p, err := payment.Get(ctx, s.Q, *o.PaymentID)
 		if err == nil {
 			pv := &PaymentView{Status: p.Status}
 			if p.FailureCode != nil {

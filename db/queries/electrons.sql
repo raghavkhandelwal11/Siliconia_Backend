@@ -78,12 +78,6 @@ SELECT * FROM electron_lots WHERE status = 'AVAILABLE' AND expires_at <= now() O
 -- name: ExpireLot :exec
 UPDATE electron_lots SET status = 'EXPIRED', remaining = 0 WHERE id = $1;
 
--- name: SetItemElectrons :exec
-UPDATE order_items SET electrons_spent = $2, electrons_earned = $3 WHERE id = $1;
-
--- name: SetItemEarned :exec
-UPDATE order_items SET electrons_earned = $2 WHERE id = $1;
-
 -- name: AvailableInvariant :one
 -- sum of balance-moving ledger amounts; must equal the available balance.
 SELECT coalesce(sum(amount), 0)::int FROM ledger_entries
@@ -92,9 +86,3 @@ WHERE account_id = $1 AND type NOT IN ('EARN_PURCHASE', 'EARN_CREATOR_POOL', 'EA
 -- name: RestoredByLot :many
 SELECT lot_id, sum(amount)::int AS amount FROM ledger_entries
 WHERE type = 'RESTORE' AND ref_type = @ref_type AND ref_id = @ref_id AND lot_id IS NOT NULL GROUP BY lot_id;
-
--- name: SetOrderExtras :exec
-UPDATE orders SET electrons_used = $2, is_member_at_order = $3, contains_launch_deal = $4 WHERE id = $1;
-
--- name: SetItemLaunch :exec
-UPDATE order_items SET price_type = $2, launch_id = $3, launch_claim_id = $4 WHERE id = $1;

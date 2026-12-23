@@ -460,56 +460,6 @@ func (q *Queries) ReverseLot(ctx context.Context, id uuid.UUID) error {
 	return err
 }
 
-const setItemEarned = `-- name: SetItemEarned :exec
-UPDATE order_items SET electrons_earned = $2 WHERE id = $1
-`
-
-type SetItemEarnedParams struct {
-	ID              uuid.UUID `json:"id"`
-	ElectronsEarned int32     `json:"electronsEarned"`
-}
-
-func (q *Queries) SetItemEarned(ctx context.Context, arg SetItemEarnedParams) error {
-	_, err := q.db.Exec(ctx, setItemEarned, arg.ID, arg.ElectronsEarned)
-	return err
-}
-
-const setItemElectrons = `-- name: SetItemElectrons :exec
-UPDATE order_items SET electrons_spent = $2, electrons_earned = $3 WHERE id = $1
-`
-
-type SetItemElectronsParams struct {
-	ID              uuid.UUID `json:"id"`
-	ElectronsSpent  int32     `json:"electronsSpent"`
-	ElectronsEarned int32     `json:"electronsEarned"`
-}
-
-func (q *Queries) SetItemElectrons(ctx context.Context, arg SetItemElectronsParams) error {
-	_, err := q.db.Exec(ctx, setItemElectrons, arg.ID, arg.ElectronsSpent, arg.ElectronsEarned)
-	return err
-}
-
-const setItemLaunch = `-- name: SetItemLaunch :exec
-UPDATE order_items SET price_type = $2, launch_id = $3, launch_claim_id = $4 WHERE id = $1
-`
-
-type SetItemLaunchParams struct {
-	ID            uuid.UUID  `json:"id"`
-	PriceType     string     `json:"priceType"`
-	LaunchID      *uuid.UUID `json:"launchId"`
-	LaunchClaimID *uuid.UUID `json:"launchClaimId"`
-}
-
-func (q *Queries) SetItemLaunch(ctx context.Context, arg SetItemLaunchParams) error {
-	_, err := q.db.Exec(ctx, setItemLaunch,
-		arg.ID,
-		arg.PriceType,
-		arg.LaunchID,
-		arg.LaunchClaimID,
-	)
-	return err
-}
-
 const setLotAvailableAt = `-- name: SetLotAvailableAt :exec
 UPDATE electron_lots SET available_at = $1::timestamptz WHERE source IN ('PURCHASE', 'PROMOTER') AND source_ref = ANY($2::uuid[]) AND status = 'PENDING'
 `
@@ -521,27 +471,6 @@ type SetLotAvailableAtParams struct {
 
 func (q *Queries) SetLotAvailableAt(ctx context.Context, arg SetLotAvailableAtParams) error {
 	_, err := q.db.Exec(ctx, setLotAvailableAt, arg.AvailableAt, arg.Items)
-	return err
-}
-
-const setOrderExtras = `-- name: SetOrderExtras :exec
-UPDATE orders SET electrons_used = $2, is_member_at_order = $3, contains_launch_deal = $4 WHERE id = $1
-`
-
-type SetOrderExtrasParams struct {
-	ID                 uuid.UUID `json:"id"`
-	ElectronsUsed      int32     `json:"electronsUsed"`
-	IsMemberAtOrder    bool      `json:"isMemberAtOrder"`
-	ContainsLaunchDeal bool      `json:"containsLaunchDeal"`
-}
-
-func (q *Queries) SetOrderExtras(ctx context.Context, arg SetOrderExtrasParams) error {
-	_, err := q.db.Exec(ctx, setOrderExtras,
-		arg.ID,
-		arg.ElectronsUsed,
-		arg.IsMemberAtOrder,
-		arg.ContainsLaunchDeal,
-	)
 	return err
 }
 

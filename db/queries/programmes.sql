@@ -18,9 +18,6 @@ SELECT * FROM creator_socials WHERE account_id = $1 ORDER BY followers DESC;
 -- name: SubmitCreator :exec
 UPDATE creator_profiles SET terms_version = $2, submitted_at = now(), updated_at = now() WHERE account_id = $1;
 
--- name: SetAccountApproval :exec
-UPDATE accounts SET approval = $2, approval_reason = $3 WHERE id = $1;
-
 -- name: GetAccountApproval :one
 SELECT approval, approval_reason, role FROM accounts WHERE id = $1;
 
@@ -57,9 +54,6 @@ ORDER BY d.created_at DESC LIMIT 200;
 -- name: DemoShipTo :one
 SELECT ad.name, ad.phone AS phone_e164, ad.line1, ad.line2, ad.city, ad.state, ad.pincode FROM accounts a
 JOIN addresses ad ON ad.account_id = a.id AND ad.is_default WHERE a.id = $1;
-
--- name: CreateDemoShipment :one
-INSERT INTO shipments (id, demo_request_id, kind, ref, provider, awb, status, eta) VALUES ($1, $2, 'DEMO', $3, $4, $5, $6, $7) RETURNING *;
 
 -- name: OverdueDemos :exec
 UPDATE demo_requests SET status = 'OVERDUE', updated_at = now() WHERE status = 'DELIVERED' AND due_at < now();

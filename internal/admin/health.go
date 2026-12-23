@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/payment"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/db"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/outbox"
 	paymentprovider "github.com/raghavkhandelwal11/Siliconia_Backend/internal/provider/payment"
@@ -153,7 +154,7 @@ func resolveIncident(ctx context.Context, tx pgx.Tx, q *store.Queries, check str
 // CheckRefunds alerts admins while any refund is stuck: three failed
 // attempts, or refused by the bank (runs with the refund retry job).
 func (s *Service) CheckRefunds(ctx context.Context) (int, error) {
-	stuck, err := s.Q.StuckRefunds(ctx)
+	stuck, err := payment.Stuck(ctx, s.Q)
 	if err != nil {
 		return 0, err
 	}

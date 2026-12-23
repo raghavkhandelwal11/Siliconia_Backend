@@ -162,3 +162,40 @@ func (q *Queries) SeedCategory(ctx context.Context, arg SeedCategoryParams) (See
 	err := row.Scan(&i.ID, &i.Inserted)
 	return i, err
 }
+
+const updateCategoryRates = `-- name: UpdateCategoryRates :one
+UPDATE categories SET commission_bps = $2, gst_rate_bps = $3, hsn = $4 WHERE id = $1 RETURNING id, name, commission_bps, gst_rate_bps, hsn
+`
+
+type UpdateCategoryRatesParams struct {
+	ID            uuid.UUID `json:"id"`
+	CommissionBps *int32    `json:"commissionBps"`
+	GstRateBps    int32     `json:"gstRateBps"`
+	Hsn           *string   `json:"hsn"`
+}
+
+type UpdateCategoryRatesRow struct {
+	ID            uuid.UUID `json:"id"`
+	Name          string    `json:"name"`
+	CommissionBps *int32    `json:"commissionBps"`
+	GstRateBps    int32     `json:"gstRateBps"`
+	Hsn           *string   `json:"hsn"`
+}
+
+func (q *Queries) UpdateCategoryRates(ctx context.Context, arg UpdateCategoryRatesParams) (UpdateCategoryRatesRow, error) {
+	row := q.db.QueryRow(ctx, updateCategoryRates,
+		arg.ID,
+		arg.CommissionBps,
+		arg.GstRateBps,
+		arg.Hsn,
+	)
+	var i UpdateCategoryRatesRow
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.CommissionBps,
+		&i.GstRateBps,
+		&i.Hsn,
+	)
+	return i, err
+}

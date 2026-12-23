@@ -19,6 +19,7 @@ import (
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/httpx"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/ids"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/outbox"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/webhooks"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/whsig"
 	provider "github.com/raghavkhandelwal11/Siliconia_Backend/internal/provider/payment"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/store"
@@ -183,19 +184,13 @@ func (s *Service) HandleWebhook(r *http.Request) error {
 	var after []func(context.Context)
 	err = db.InTx(r.Context(), s.Pool, func(tx pgx.Tx) error {
 		q := s.Q.WithTx(tx)
-		if _, err := q.RecordWebhook(r.Context(), store.RecordWebhookParams{Provider: s.Provider.Name(), EventID: evt.ID, Payload: raw}); errors.Is(err, pgx.ErrNoRows) {
-			return nil // duplicate delivery: already applied
-		} else if err != nil {
+		return webhooks.Once(r.Context(), q, s.Provider.Name(), evt.ID, raw, func() error {
+			fn, err := s.apply(r.Context(), tx, q, evt)
+			if fn != nil {
+				after = append(after, fn)
+			}
 			return err
-		}
-		fn, err := s.apply(r.Context(), tx, q, evt)
-		if err != nil {
-			return err
-		}
-		if fn != nil {
-			after = append(after, fn)
-		}
-		return q.MarkWebhookProcessed(r.Context(), store.MarkWebhookProcessedParams{Provider: s.Provider.Name(), EventID: evt.ID})
+		})
 	})
 	if err != nil {
 		return err

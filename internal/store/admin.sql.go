@@ -304,33 +304,6 @@ func (q *Queries) GetConfigForUpdate(ctx context.Context, key string) (Config, e
 	return i, err
 }
 
-const insertAdminAudit = `-- name: InsertAdminAudit :exec
-INSERT INTO audit_log (id, actor_id, acting_as_role, action, target_type, target_id, before, after) VALUES ($1, $2, 'ADMIN', $3, $4, $5, $6, $7)
-`
-
-type InsertAdminAuditParams struct {
-	ID         uuid.UUID  `json:"id"`
-	ActorID    *uuid.UUID `json:"actorId"`
-	Action     string     `json:"action"`
-	TargetType string     `json:"targetType"`
-	TargetID   string     `json:"targetId"`
-	Before     []byte     `json:"before"`
-	After      []byte     `json:"after"`
-}
-
-func (q *Queries) InsertAdminAudit(ctx context.Context, arg InsertAdminAuditParams) error {
-	_, err := q.db.Exec(ctx, insertAdminAudit,
-		arg.ID,
-		arg.ActorID,
-		arg.Action,
-		arg.TargetType,
-		arg.TargetID,
-		arg.Before,
-		arg.After,
-	)
-	return err
-}
-
 const listAdjustments = `-- name: ListAdjustments :many
 SELECT r.id, r.account_id, r.amount, r.reason, r.requested_by, r.approved_by, r.status, r.created_at, r.decided_at, a.name AS account_name FROM ledger_adjustment_requests r JOIN accounts a ON a.id = r.account_id ORDER BY r.created_at DESC LIMIT 100
 `
@@ -465,15 +438,6 @@ func (q *Queries) RequestAdjustment(ctx context.Context, arg RequestAdjustmentPa
 	return i, err
 }
 
-const revokeAccountSessions = `-- name: RevokeAccountSessions :exec
-UPDATE sessions SET revoked_at = now() WHERE account_id = $1 AND revoked_at IS NULL
-`
-
-func (q *Queries) RevokeAccountSessions(ctx context.Context, accountID uuid.UUID) error {
-	_, err := q.db.Exec(ctx, revokeAccountSessions, accountID)
-	return err
-}
-
 const searchAccounts = `-- name: SearchAccounts :many
 SELECT id, role, name, phone_e164, email, status, approval, created_at FROM accounts
 WHERE ($1::text = '' OR name ILIKE '%' || $1 || '%' OR phone_e164 LIKE '%' || $1 || '%' OR id::text = $1)
@@ -526,27 +490,6 @@ func (q *Queries) SearchAccounts(ctx context.Context, arg SearchAccountsParams) 
 	return items, nil
 }
 
-const setAccountStatus = `-- name: SetAccountStatus :one
-UPDATE accounts SET status = $2, version = version + 1 WHERE id = $1 AND role <> 'ADMIN' RETURNING id, status
-`
-
-type SetAccountStatusParams struct {
-	ID     uuid.UUID `json:"id"`
-	Status string    `json:"status"`
-}
-
-type SetAccountStatusRow struct {
-	ID     uuid.UUID `json:"id"`
-	Status string    `json:"status"`
-}
-
-func (q *Queries) SetAccountStatus(ctx context.Context, arg SetAccountStatusParams) (SetAccountStatusRow, error) {
-	row := q.db.QueryRow(ctx, setAccountStatus, arg.ID, arg.Status)
-	var i SetAccountStatusRow
-	err := row.Scan(&i.ID, &i.Status)
-	return i, err
-}
-
 const setConfig = `-- name: SetConfig :exec
 UPDATE config SET value = $2, version = version + 1, updated_by = $3, updated_at = now() WHERE key = $1
 `
@@ -560,41 +503,4 @@ type SetConfigParams struct {
 func (q *Queries) SetConfig(ctx context.Context, arg SetConfigParams) error {
 	_, err := q.db.Exec(ctx, setConfig, arg.Key, arg.Value, arg.UpdatedBy)
 	return err
-}
-
-const updateCategoryRates = `-- name: UpdateCategoryRates :one
-UPDATE categories SET commission_bps = $2, gst_rate_bps = $3, hsn = $4 WHERE id = $1 RETURNING id, name, commission_bps, gst_rate_bps, hsn
-`
-
-type UpdateCategoryRatesParams struct {
-	ID            uuid.UUID `json:"id"`
-	CommissionBps *int32    `json:"commissionBps"`
-	GstRateBps    int32     `json:"gstRateBps"`
-	Hsn           *string   `json:"hsn"`
-}
-
-type UpdateCategoryRatesRow struct {
-	ID            uuid.UUID `json:"id"`
-	Name          string    `json:"name"`
-	CommissionBps *int32    `json:"commissionBps"`
-	GstRateBps    int32     `json:"gstRateBps"`
-	Hsn           *string   `json:"hsn"`
-}
-
-func (q *Queries) UpdateCategoryRates(ctx context.Context, arg UpdateCategoryRatesParams) (UpdateCategoryRatesRow, error) {
-	row := q.db.QueryRow(ctx, updateCategoryRates,
-		arg.ID,
-		arg.CommissionBps,
-		arg.GstRateBps,
-		arg.Hsn,
-	)
-	var i UpdateCategoryRatesRow
-	err := row.Scan(
-		&i.ID,
-		&i.Name,
-		&i.CommissionBps,
-		&i.GstRateBps,
-		&i.Hsn,
-	)
-	return i, err
 }

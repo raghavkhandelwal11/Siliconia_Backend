@@ -21,6 +21,7 @@ import (
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/db"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/httpx"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/outbox"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/stock"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/store"
 )
 
@@ -40,6 +41,8 @@ type Service struct {
 	Q        *store.Queries
 	Payments *payment.Service // refunds for cancelled prepaid orders
 	Log      *slog.Logger
+	// Tracking gives a sub-order's tracking number and status (shipping module).
+	Tracking func(ctx context.Context, q *store.Queries, subOrder uuid.UUID) (awb, status string)
 }
 
 // Address is the delivery address snapshot on the order.
@@ -165,8 +168,8 @@ func (s *Service) SellerDetail(ctx context.Context, seller, id uuid.UUID) (Selle
 		out.Items = append(out.Items, itemView(it))
 		out.ItemCount += it.Qty
 	}
-	if sh, err := s.Q.GetForwardShipment(ctx, &id); err == nil {
-		out.AWB, out.ShipmentStatus = sh.Awb, sh.Status
+	if s.Tracking != nil {
+		out.AWB, out.ShipmentStatus = s.Tracking(ctx, s.Q, id)
 	}
 	evs, err := s.Q.ListSubOrderEvents(ctx, d.OrderID)
 	if err != nil {
@@ -201,7 +204,7 @@ func (s *Service) Pack(ctx context.Context, seller, id uuid.UUID) error {
 		if err != nil {
 			return err
 		}
-		if err := q.SetActor(ctx, store.SetActorParams{Actor: "SELLER", Note: ""}); err != nil {
+		if err := ActAs(ctx, q, "SELLER", ""); err != nil {
 			return err
 		}
 		if _, err := q.TransitionSubOrder(ctx, store.TransitionSubOrderParams{ID: id, ToStatus: store.SubStatusPACKED, FromStatus: []string{"CONFIRMED"}}); errors.Is(err, pgx.ErrNoRows) {
@@ -242,7 +245,7 @@ func (s *Service) Cancel(ctx context.Context, by Actor, id uuid.UUID, reason str
 		if (by.Role == "BUYER" && d.BuyerID != by.ID) || (by.Role == "SELLER" && d.SellerID != by.ID) {
 			return httpx.ErrNotFound
 		}
-		if err := q.SetActor(ctx, store.SetActorParams{Actor: by.Role, Note: reason}); err != nil {
+		if err := ActAs(ctx, q, by.Role, reason); err != nil {
 			return err
 		}
 		if _, err := q.CancelSubOrder(ctx, store.CancelSubOrderParams{ID: id, Reason: &reason, CancelledBy: &by.Role}); errors.Is(err, pgx.ErrNoRows) {
@@ -278,7 +281,7 @@ func (s *Service) unwind(ctx context.Context, q *store.Queries, d store.GetSubOr
 		if it.Status != "ACTIVE" {
 			continue
 		}
-		if err := q.ReturnSoldStock(ctx, store.ReturnSoldStockParams{ID: it.LotID, Qty: it.Qty}); err != nil {
+		if err := stock.Restock(ctx, q, it.LotID, it.Qty); err != nil {
 			return nil, err
 		}
 		if err := electrons.ReverseItem(ctx, q, d.BuyerID, it.ID); err != nil {

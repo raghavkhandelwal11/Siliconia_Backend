@@ -114,6 +114,7 @@ func main() {
 		Provider: shippingprovider.NewSim(cfg.SimShipURL, cfg.SimShipAPIKey, []byte(cfg.SimShipWebhookSecret))}
 	returnSvc := &returns.Service{Pool: pool, Q: authSvc.Q, Courier: shipments.Provider, Payments: payments, Log: log}
 	shipments.Returns = returnSvc.OnTracking
+	shipments.OnShipped = returns.ReplacementShipped
 	launches := &launch.Service{Pool: pool, Q: authSvc.Q, Redis: rdb, Limiter: limiter, Secret: []byte("launch-pass:" + cfg.AuthSigningKey), Log: log}
 	prog := &programmes.Service{Pool: pool, Q: authSvc.Q, Box: authSvc.Box, KYC: kyc.NewSim(cfg.SimKYCURL), Courier: shipments.Provider,
 		Payout: payoutprovider.NewSim(cfg.SimPayoutURL, cfg.SimPayoutAPIKey, []byte(cfg.SimPayoutSecret)), Log: log}
@@ -123,6 +124,7 @@ func main() {
 	shipments.OnDelivered = programmes.RewardPromoters
 	orderSvc := &orders.Service{Pool: pool, Q: authSvc.Q, Payments: payments, Log: log}
 	shipments.OnUndelivered = orderSvc.OnUndelivered
+	orderSvc.Tracking = shipping.Tracking
 	members := &membership.Service{Pool: pool, Q: authSvc.Q, Payments: payments, PublicURL: cfg.PublicBaseURL, Log: log}
 	checkouts := &checkout.Service{Shipping: shipments, Pool: pool, Q: authSvc.Q, Payments: payments, PublicURL: cfg.PublicBaseURL, Log: log, Launches: launches}
 	payments.Hooks = map[string]payment.Hook{"ORDER": checkouts.OnPayment, "MEMBERSHIP": members.OnPayment, "RENEWAL": members.OnPayment}

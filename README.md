@@ -46,7 +46,7 @@ internal/
   server/       router (middleware order from LLD 4.1)
   health/       liveness and readiness
   store/        sqlc-generated queries (do not edit)
-  <module>/     one folder per product module as it is built (auth, catalogue, …)
+  <module>/     one folder per business area (auth, catalogue, orders, stock, …); api.go lists what others may call
 db/             migrations (goose, timestamp-named) · queries (sqlc)
 api/            openapi.yaml: the HTTP contract the web app generates its client from
 deploy/compose/ docker-compose.yml · Caddyfile · .env.example
@@ -57,4 +57,5 @@ deploy/compose/ docker-compose.yml · Caddyfile · .env.example
 - One task (issue in the Siliconia repo) → one branch → one pull request; `ci-success` must pass.
 - Migrations are timestamp-named and expand/contract; never edit a merged migration.
 - Money is integer paise and rates are basis points. Records that belong to a person get random IDs (`ids.New`); internal rows use UUIDv7.
+- A module uses only its own queries and changes only its own tables; ask the owning module for the rest (`internal/architecture` checks both).
 - Every outside service sits behind an interface in `internal/provider` with a free simulator.

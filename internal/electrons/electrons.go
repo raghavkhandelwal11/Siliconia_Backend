@@ -17,7 +17,6 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/pdp"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/db"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/httpx"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/outbox"
@@ -124,59 +123,72 @@ func Restore(ctx context.Context, q *store.Queries, account uuid.UUID, refType s
 	return restored, nil
 }
 
-// Rules are the Electrons rules snapshotted on the order.
-type snapshot struct {
-	Electrons pdp.ElectronRules `json:"electrons"`
+// Purchase is a confirmed order as far as earning is concerned.
+type Purchase struct {
+	Buyer     uuid.UUID
+	Number    string
+	Paise     int64 // what earns: the item total less Electrons spent
+	Member    bool  // when the order was placed
+	Rules     Rules // in force when the order was placed
+	Synthetic bool
+	Items     []PurchaseItem
 }
 
-// EarnForOrder creates one PENDING lot per item for a confirmed order (LLD
-// 8.7): earned on the item total less Electrons spent, at the member or
-// non-member rate in force when the order was placed, split across items pro
-// rata (largest remainder). Safe to call twice.
-func EarnForOrder(ctx context.Context, q *store.Queries, orderID uuid.UUID) error {
-	o, err := q.GetOrder(ctx, orderID)
-	if err != nil {
-		return err
-	}
-	items, err := q.ListOrderItems(ctx, orderID)
-	if err != nil || len(items) == 0 {
-		return err
-	}
-	for _, it := range items {
-		if it.ElectronsEarned > 0 {
-			return nil // already earned
-		}
-	}
-	var snap snapshot
-	_ = json.Unmarshal(o.RulesSnapshot, &snap)
-	eligible := o.ItemTotalPaise - int64(o.ElectronsUsed)*100
-	total := snap.Electrons.Earn(eligible, o.IsMemberAtOrder)
+// PurchaseItem is one line; Paise is its total less Electrons spent on it.
+type PurchaseItem struct {
+	ID    uuid.UUID
+	Paise int64
+}
+
+// Earn creates one PENDING lot per item for a confirmed order (LLD 8.7),
+// split across items pro rata (largest remainder), and returns what each item
+// earned. The caller makes sure an order earns once.
+func Earn(ctx context.Context, q *store.Queries, p Purchase) ([]int32, error) {
+	out := make([]int32, len(p.Items))
+	total := p.Rules.Earn(p.Paise, p.Member)
 	if total <= 0 {
-		return nil
+		return out, nil
 	}
-	weights := make([]int64, len(items))
-	for i, it := range items {
-		weights[i] = max(0, it.LineTotalPaise-int64(it.ElectronsSpent)*100)
+	weights := make([]int64, len(p.Items))
+	for i, it := range p.Items {
+		weights[i] = max(0, it.Paise)
 	}
-	shares := Split(total, weights)
-	for i, it := range items {
-		if shares[i] == 0 {
+	for i, share := range Split(total, weights) {
+		if share == 0 {
 			continue
 		}
-		lot, err := q.CreateLot(ctx, store.CreateLotParams{ID: newID(), AccountID: o.BuyerID, Source: "PURCHASE", SourceRef: it.ID,
-			Amount: int32(shares[i]), Remaining: int32(shares[i]), Status: store.LotStatusPENDING, IsSynthetic: o.IsSynthetic})
+		out[i] = int32(share)
+		lot, err := q.CreateLot(ctx, store.CreateLotParams{ID: newID(), AccountID: p.Buyer, Source: "PURCHASE", SourceRef: p.Items[i].ID,
+			Amount: out[i], Remaining: out[i], Status: store.LotStatusPENDING, IsSynthetic: p.Synthetic})
 		if err != nil {
-			return err
+			return nil, err
 		}
-		if _, err := q.AddLedger(ctx, store.AddLedgerParams{ID: newID(), AccountID: o.BuyerID, Type: "EARN_PURCHASE", Amount: int32(shares[i]),
-			LotID: &lot.ID, RefType: RefOrderItem, RefID: it.ID, Note: o.Number}); err != nil {
-			return err
-		}
-		if err := q.SetItemEarned(ctx, store.SetItemEarnedParams{ID: it.ID, ElectronsEarned: int32(shares[i])}); err != nil {
-			return err
+		if _, err := q.AddLedger(ctx, store.AddLedgerParams{ID: newID(), AccountID: p.Buyer, Type: "EARN_PURCHASE", Amount: out[i],
+			LotID: &lot.ID, RefType: RefOrderItem, RefID: p.Items[i].ID, Note: p.Number}); err != nil {
+			return nil, err
 		}
 	}
-	return nil
+	return out, nil
+}
+
+// Available returns how many Electrons an account can spend now.
+func Available(ctx context.Context, q *store.Queries, account uuid.UUID) (int32, error) {
+	b, err := q.Balance(ctx, account)
+	return b.Available, err
+}
+
+// MatureAt sets when Electrons still pending for these items become available:
+// when the return window closes (LLD 8.7).
+func MatureAt(ctx context.Context, q *store.Queries, items []uuid.UUID, at time.Time) error {
+	return q.SetLotAvailableAt(ctx, store.SetLotAvailableAtParams{AvailableAt: at, Items: items})
+}
+
+// CashedOut notes in the ledger that a cash-out reached the bank. The balance
+// went down when the cash-out was requested, so the amount is zero.
+func CashedOut(ctx context.Context, q *store.Queries, account, cashout uuid.UUID, bankRef string) error {
+	_, err := q.AddLedger(ctx, store.AddLedgerParams{ID: newID(), AccountID: account, Type: "CASHOUT_PAID", Amount: 0,
+		RefType: "CASHOUT", RefID: cashout, Note: "Bank ref " + bankRef})
+	return err
 }
 
 // Split divides total across weights with the largest-remainder method, so

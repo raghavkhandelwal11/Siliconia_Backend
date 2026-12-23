@@ -11,6 +11,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/auth"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/orders"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/payment"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/shipping"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/store"
 )
 
@@ -143,7 +147,7 @@ func route(ctx context.Context, q *store.Queries, topic string, raw []byte) ([]N
 		return []Notice{{Account: acc, Template: "payout_paid", Title: "Payout failed",
 			Body: "Your payout could not be sent. Check your bank details; it will be retried in the next weekly batch.", Link: "/seller/payouts"}}, nil
 	case "health.incident_opened":
-		admins, err := q.AdminIDs(ctx)
+		admins, err := auth.Admins(ctx, q)
 		if err != nil {
 			return nil, err
 		}
@@ -164,7 +168,7 @@ func orderConfirmed(ctx context.Context, q *store.Queries, p payload) ([]Notice,
 	if !ok {
 		return nil, nil
 	}
-	o, err := q.GetOrder(ctx, orderID)
+	o, err := orders.Get(ctx, q, orderID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -177,7 +181,7 @@ func orderConfirmed(ctx context.Context, q *store.Queries, p payload) ([]Notice,
 	}
 	out := []Notice{{Account: o.BuyerID, Template: "order_confirmed", Title: "Order " + o.Number + " confirmed",
 		Body: "Your order " + o.Number + " is confirmed. " + how + " We'll tell you when it ships.", Link: "/account/orders/" + o.ID.String()}}
-	subs, err := q.ListSubOrders(ctx, o.ID)
+	subs, err := orders.PartsOf(ctx, q, o.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -197,7 +201,7 @@ func subOrderChanged(ctx context.Context, q *store.Queries, p payload) ([]Notice
 	if !ok {
 		return nil, nil
 	}
-	d, err := q.GetSubOrderDetail(ctx, subID)
+	d, err := orders.Part(ctx, q, subID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}
@@ -206,8 +210,8 @@ func subOrderChanged(ctx context.Context, q *store.Queries, p payload) ([]Notice
 	}
 	link := "/account/orders/" + d.OrderID.String()
 	awb := ""
-	if sh, err := q.GetForwardShipment(ctx, &subID); err == nil {
-		awb = " (AWB " + sh.Awb + ")"
+	if n, _ := shipping.Tracking(ctx, q, subID); n != "" {
+		awb = " (AWB " + n + ")"
 	}
 	from := " from " + d.StoreName
 	switch p.str("status") {
@@ -272,7 +276,7 @@ func refundCompleted(ctx context.Context, q *store.Queries, p payload) ([]Notice
 	if !ok {
 		return nil, nil
 	}
-	pay, err := q.GetPayment(ctx, payID)
+	pay, err := payment.Get(ctx, q, payID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

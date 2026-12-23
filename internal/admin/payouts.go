@@ -17,11 +17,14 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/orders"
+	auditlog "github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/audit"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/crypto"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/db"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/httpx"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/outbox"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/provider/payout"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/seller"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/store"
 )
 
@@ -58,10 +61,9 @@ func configInt(ctx context.Context, q *store.Queries, key string, def int64) int
 }
 
 func audit(ctx context.Context, q *store.Queries, actor uuid.UUID, action, targetType, targetID string, before, after any) error {
-	b, _ := json.Marshal(before)
-	a, _ := json.Marshal(after)
-	return q.InsertAdminAudit(ctx, store.InsertAdminAuditParams{ID: newID(), ActorID: &actor, Action: action, TargetType: targetType,
-		TargetID: targetID, Before: b, After: a})
+	as := "ADMIN"
+	return auditlog.Record(ctx, q, auditlog.Entry{Actor: actor, ActingAs: &as, Action: action, TargetType: targetType, TargetID: targetID,
+		Before: before, After: after})
 }
 
 // CreateBatch drafts this week's payouts: one per seller, covering every
@@ -276,7 +278,7 @@ func (s *Service) OnPayoutEvent(ctx context.Context, tx pgx.Tx, e payout.Event) 
 		if err := q.FinishPayout(ctx, store.FinishPayoutParams{ID: p.ID, Status: "PAID", BankRef: &e.BankRef}); err != nil {
 			return err
 		}
-		if err := q.SettlePayoutSubOrders(ctx, p.ID); err != nil {
+		if err := orders.Settled(ctx, q, p.ID); err != nil {
 			return err
 		}
 	} else {
@@ -294,5 +296,5 @@ func (s *Service) OnPayoutEvent(ctx context.Context, tx pgx.Tx, e payout.Event) 
 // RefreshVerifiedTags recomputes rolling 12-month sales and the verified
 // seller tag (daily job; threshold in config, default ₹4,00,000).
 func (s *Service) RefreshVerifiedTags(ctx context.Context) (int64, error) {
-	return s.Q.RefreshVerifiedTags(ctx, configInt(ctx, s.Q, "verified_tag.threshold_paise", 40_000_000))
+	return seller.RefreshVerified(ctx, s.Q, configInt(ctx, s.Q, "verified_tag.threshold_paise", 40_000_000))
 }

@@ -455,23 +455,6 @@ func (q *Queries) ReconIssues(ctx context.Context) ([]ReconIssue, error) {
 	return items, nil
 }
 
-const refreshVerifiedTags = `-- name: RefreshVerifiedTags :execrows
-UPDATE seller_profiles sp SET rolling_12m_sales_paise = t.sales, verified_tag = t.sales >= $1::bigint
-FROM (SELECT p.account_id, coalesce((SELECT sum(i.line_total_paise) FROM sub_orders s JOIN order_items i ON i.sub_order_id = s.id
-        WHERE s.seller_id = p.account_id AND s.status = 'DELIVERED' AND i.status IN ('ACTIVE', 'REPLACED') AND s.delivered_at > now() - interval '365 days'), 0)::bigint AS sales
-      FROM seller_profiles p) t
-WHERE sp.account_id = t.account_id AND (sp.rolling_12m_sales_paise <> t.sales OR sp.verified_tag <> (t.sales >= $1::bigint))
-`
-
-// Rolling 12-month delivered, kept sales; verified at ₹4,00,000 (A-13).
-func (q *Queries) RefreshVerifiedTags(ctx context.Context, threshold int64) (int64, error) {
-	result, err := q.db.Exec(ctx, refreshVerifiedTags, threshold)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
 const releasePayoutClaims = `-- name: ReleasePayoutClaims :exec
 DELETE FROM payout_claims WHERE payout_id = $1
 `
@@ -566,15 +549,6 @@ type SetPayoutSentParams struct {
 
 func (q *Queries) SetPayoutSent(ctx context.Context, arg SetPayoutSentParams) error {
 	_, err := q.db.Exec(ctx, setPayoutSent, arg.ID, arg.ProviderRef)
-	return err
-}
-
-const settlePayoutSubOrders = `-- name: SettlePayoutSubOrders :exec
-UPDATE sub_orders SET settled_at = now() WHERE id IN (SELECT sub_order_id FROM payout_lines WHERE payout_id = $1)
-`
-
-func (q *Queries) SettlePayoutSubOrders(ctx context.Context, payoutID uuid.UUID) error {
-	_, err := q.db.Exec(ctx, settlePayoutSubOrders, payoutID)
 	return err
 }
 

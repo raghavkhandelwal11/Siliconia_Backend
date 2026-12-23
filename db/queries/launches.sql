@@ -34,10 +34,6 @@ WHERE product_id = $1 AND status IN ('SCHEDULED', 'LIVE', 'DEAL_SOLD_OUT') ORDER
 -- name: SetLaunchLots :exec
 UPDATE launches SET deal_lot_id = $2, normal_lot_id = $3, status = 'SCHEDULED', version = version + 1 WHERE id = $1 AND status = 'DRAFT';
 
--- name: CreateLaunchLot :one
-INSERT INTO inventory_lots (id, variant_id, owner_seller_id, kind, launch_id, quantity, unit_cost_paise)
-VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *;
-
 -- name: SetLaunchStatus :one
 UPDATE launches SET status = @to_status, version = version + 1 WHERE id = @id AND status::text = ANY(@from_status::text[]) RETURNING *;
 

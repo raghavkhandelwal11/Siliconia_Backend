@@ -67,6 +67,24 @@ func (q *Queries) EnsureSellerProfile(ctx context.Context, accountID uuid.UUID) 
 	return i, err
 }
 
+const getSellerPickup = `-- name: GetSellerPickup :one
+SELECT sp.store_name, sp.pickup_address, a.phone_e164 FROM seller_profiles sp JOIN accounts a ON a.id = sp.account_id
+WHERE sp.account_id = $1
+`
+
+type GetSellerPickupRow struct {
+	StoreName     string  `json:"storeName"`
+	PickupAddress []byte  `json:"pickupAddress"`
+	PhoneE164     *string `json:"phoneE164"`
+}
+
+func (q *Queries) GetSellerPickup(ctx context.Context, accountID uuid.UUID) (GetSellerPickupRow, error) {
+	row := q.db.QueryRow(ctx, getSellerPickup, accountID)
+	var i GetSellerPickupRow
+	err := row.Scan(&i.StoreName, &i.PickupAddress, &i.PhoneE164)
+	return i, err
+}
+
 const getSellerProfile = `-- name: GetSellerProfile :one
 SELECT account_id, business_type, legal_name, store_name, pan_enc, pan_last4, pan_verified_at, gstin, bank_enc, bank_last4, ifsc, account_holder, bank_verified_at, pickup_address, terms_version, terms_accepted_at, submitted_at, decided_at, decided_by, is_platform, verified_tag, created_at, updated_at, version, invoice_counter, rolling_12m_sales_paise FROM seller_profiles WHERE account_id = $1
 `
@@ -242,49 +260,32 @@ func (q *Queries) ListSellerApplications(ctx context.Context, states []string) (
 	return items, nil
 }
 
-const setApproval = `-- name: SetApproval :one
-UPDATE accounts SET approval = $2, approval_reason = $3, version = version + 1
-WHERE id = $1 AND approval::text = ANY($4::text[])
-RETURNING id, role, phone_e164, phone_verified_at, google_sub, email, name, status, approval, approval_reason, totp_secret_enc, totp_confirmed_at, is_synthetic, created_at, version, totp_setup_hash, totp_setup_expires_at, totp_last_step
+const nextInvoiceNumber = `-- name: NextInvoiceNumber :one
+UPDATE seller_profiles SET invoice_counter = invoice_counter + 1 WHERE account_id = $1 RETURNING invoice_counter
 `
 
-type SetApprovalParams struct {
-	ID             uuid.UUID      `json:"id"`
-	Approval       ApprovalStatus `json:"approval"`
-	ApprovalReason *string        `json:"approvalReason"`
-	FromStates     []string       `json:"fromStates"`
+func (q *Queries) NextInvoiceNumber(ctx context.Context, accountID uuid.UUID) (int32, error) {
+	row := q.db.QueryRow(ctx, nextInvoiceNumber, accountID)
+	var invoice_counter int32
+	err := row.Scan(&invoice_counter)
+	return invoice_counter, err
 }
 
-// Moves an account between approval states; the WHERE guards the allowed from-states.
-func (q *Queries) SetApproval(ctx context.Context, arg SetApprovalParams) (Account, error) {
-	row := q.db.QueryRow(ctx, setApproval,
-		arg.ID,
-		arg.Approval,
-		arg.ApprovalReason,
-		arg.FromStates,
-	)
-	var i Account
-	err := row.Scan(
-		&i.ID,
-		&i.Role,
-		&i.PhoneE164,
-		&i.PhoneVerifiedAt,
-		&i.GoogleSub,
-		&i.Email,
-		&i.Name,
-		&i.Status,
-		&i.Approval,
-		&i.ApprovalReason,
-		&i.TotpSecretEnc,
-		&i.TotpConfirmedAt,
-		&i.IsSynthetic,
-		&i.CreatedAt,
-		&i.Version,
-		&i.TotpSetupHash,
-		&i.TotpSetupExpiresAt,
-		&i.TotpLastStep,
-	)
-	return i, err
+const refreshVerifiedTags = `-- name: RefreshVerifiedTags :execrows
+UPDATE seller_profiles sp SET rolling_12m_sales_paise = t.sales, verified_tag = t.sales >= $1::bigint
+FROM (SELECT p.account_id, coalesce((SELECT sum(i.line_total_paise) FROM sub_orders s JOIN order_items i ON i.sub_order_id = s.id
+        WHERE s.seller_id = p.account_id AND s.status = 'DELIVERED' AND i.status IN ('ACTIVE', 'REPLACED') AND s.delivered_at > now() - interval '365 days'), 0)::bigint AS sales
+      FROM seller_profiles p) t
+WHERE sp.account_id = t.account_id AND (sp.rolling_12m_sales_paise <> t.sales OR sp.verified_tag <> (t.sales >= $1::bigint))
+`
+
+// Rolling 12-month delivered, kept sales; verified at ₹4,00,000 (A-13).
+func (q *Queries) RefreshVerifiedTags(ctx context.Context, threshold int64) (int64, error) {
+	result, err := q.db.Exec(ctx, refreshVerifiedTags, threshold)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const setSellerBank = `-- name: SetSellerBank :one

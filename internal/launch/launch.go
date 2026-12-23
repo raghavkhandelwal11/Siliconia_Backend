@@ -29,6 +29,7 @@ import (
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/ids"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/outbox"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/ratelimit"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/stock"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/store"
 )
 
@@ -203,17 +204,17 @@ func (s *Service) Schedule(ctx context.Context, id uuid.UUID) error {
 			return httpx.NewError(http.StatusConflict, "INVALID_TRANSITION", "Only drafts can be scheduled")
 		}
 		cost := l.UnitCostPaise
-		deal, err := q.CreateLaunchLot(ctx, store.CreateLaunchLotParams{ID: ids.New(), VariantID: l.VariantID, OwnerSellerID: l.SellerID,
+		deal, err := stock.AddLaunchLot(ctx, q, store.CreateLaunchLotParams{ID: ids.New(), VariantID: l.VariantID, OwnerSellerID: l.SellerID,
 			Kind: store.LotKindLAUNCHDEAL, LaunchID: &l.ID, Quantity: l.DealUnits, UnitCostPaise: &cost})
 		if err != nil {
 			return err
 		}
-		normal, err := q.CreateLaunchLot(ctx, store.CreateLaunchLotParams{ID: ids.New(), VariantID: l.VariantID, OwnerSellerID: l.SellerID,
+		normal, err := stock.AddLaunchLot(ctx, q, store.CreateLaunchLotParams{ID: ids.New(), VariantID: l.VariantID, OwnerSellerID: l.SellerID,
 			Kind: store.LotKindLAUNCHNORMAL, LaunchID: &l.ID, Quantity: l.UnitsBought - l.DealUnits, UnitCostPaise: &cost})
 		if err != nil {
 			return err
 		}
-		return q.SetLaunchLots(ctx, store.SetLaunchLotsParams{ID: id, DealLotID: &deal.ID, NormalLotID: &normal.ID})
+		return q.SetLaunchLots(ctx, store.SetLaunchLotsParams{ID: id, DealLotID: &deal, NormalLotID: &normal})
 	})
 }
 

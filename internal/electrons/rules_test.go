@@ -1,9 +1,9 @@
-package pdp
+package electrons
 
 import "testing"
 
-func TestElectronRules(t *testing.T) {
-	r := ElectronRules{NonMemberMinPaise: 250000, NonMemberBps: 50, MemberMinPaise: 80000, MemberBps: 200}
+func TestRulesEarn(t *testing.T) {
+	r := Rules{NonMemberMinPaise: 250000, NonMemberBps: 50, MemberMinPaise: 80000, MemberBps: 200}
 	cases := []struct {
 		price  int64
 		member bool

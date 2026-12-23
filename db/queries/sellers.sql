@@ -47,12 +47,6 @@ RETURNING *;
 -- name: LatestKYCRecords :many
 SELECT DISTINCT ON (type) * FROM kyc_records WHERE account_id = $1 ORDER BY type, checked_at DESC;
 
--- name: SetApproval :one
--- Moves an account between approval states; the WHERE guards the allowed from-states.
-UPDATE accounts SET approval = $2, approval_reason = $3, version = version + 1
-WHERE id = $1 AND approval::text = ANY(@from_states::text[])
-RETURNING *;
-
 -- name: ListSellerApplications :many
 SELECT a.id, a.phone_e164, a.approval, a.approval_reason, a.created_at,
        p.business_type, p.legal_name, p.store_name, p.submitted_at, p.decided_at,
@@ -61,3 +55,18 @@ FROM accounts a JOIN seller_profiles p ON p.account_id = a.id
 WHERE a.role = 'SELLER' AND a.status = 'ACTIVE' AND a.approval::text = ANY(@states::text[])
 ORDER BY p.submitted_at NULLS LAST, a.created_at
 LIMIT 200;
+
+-- name: GetSellerPickup :one
+SELECT sp.store_name, sp.pickup_address, a.phone_e164 FROM seller_profiles sp JOIN accounts a ON a.id = sp.account_id
+WHERE sp.account_id = $1;
+
+-- name: NextInvoiceNumber :one
+UPDATE seller_profiles SET invoice_counter = invoice_counter + 1 WHERE account_id = $1 RETURNING invoice_counter;
+
+-- name: RefreshVerifiedTags :execrows
+-- Rolling 12-month delivered, kept sales; verified at ₹4,00,000 (A-13).
+UPDATE seller_profiles sp SET rolling_12m_sales_paise = t.sales, verified_tag = t.sales >= @threshold::bigint
+FROM (SELECT p.account_id, coalesce((SELECT sum(i.line_total_paise) FROM sub_orders s JOIN order_items i ON i.sub_order_id = s.id
+        WHERE s.seller_id = p.account_id AND s.status = 'DELIVERED' AND i.status IN ('ACTIVE', 'REPLACED') AND s.delivered_at > now() - interval '365 days'), 0)::bigint AS sales
+      FROM seller_profiles p) t
+WHERE sp.account_id = t.account_id AND (sp.rolling_12m_sales_paise <> t.sales OR sp.verified_tag <> (t.sales >= @threshold::bigint));

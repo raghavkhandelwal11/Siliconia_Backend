@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"net/http"
 	"time"
 
@@ -18,7 +17,11 @@ import (
 
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/auth"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/catalogue"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/electrons"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/launch"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/membership"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/httpx"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/product"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/search"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/store"
 )
@@ -95,7 +98,7 @@ type Service struct {
 
 // Get returns the static product for a slug.
 func (s *Service) Get(ctx context.Context, slug string) (Product, error) {
-	row, err := s.Q.GetPublicProduct(ctx, slug)
+	row, err := product.Published(ctx, s.Q, slug)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Product{}, httpx.ErrNotFound
 	}
@@ -112,26 +115,22 @@ func (s *Service) Get(ctx context.Context, slug string) (Product, error) {
 	if f, err := p.RatingAvg.Float64Value(); err == nil && f.Valid {
 		out.RatingAvg = f.Float64
 	}
-	cat, err := s.Q.GetCategory(ctx, p.CategoryID)
+	cat, err := catalogue.Get(ctx, s.Q, p.CategoryID)
 	if err != nil {
 		return Product{}, err
 	}
 	out.Category = Category{Slug: cat.Slug, Name: cat.Name}
-	if cat.ParentID != nil {
-		if parent, err := s.Q.GetCategory(ctx, *cat.ParentID); err == nil {
-			out.Category.ParentSlug, out.Category.ParentName, out.Category.Icon = parent.Slug, parent.Name, parent.Icon
-		}
+	if cat.Parent != nil {
+		out.Category.ParentSlug, out.Category.ParentName, out.Category.Icon = cat.Parent.Slug, cat.Parent.Name, cat.Parent.Icon
 	}
-	var schema catalogue.SpecSchema
-	_ = json.Unmarshal(cat.SpecSchema, &schema)
 	values := map[string]any{}
 	_ = json.Unmarshal(p.Specs, &values)
-	for _, f := range schema.Fields { // schema order; only filled fields
+	for _, f := range cat.Schema().Fields { // schema order; only filled fields
 		if v, ok := values[f.Key]; ok {
 			out.Specs = append(out.Specs, Spec{Key: f.Key, Label: f.Label, Value: v, Unit: f.Unit, Main: f.Main})
 		}
 	}
-	vars, err := s.Q.ListVariants(ctx, p.ID)
+	vars, err := product.VariantsOf(ctx, s.Q, p.ID)
 	if err != nil {
 		return Product{}, err
 	}
@@ -140,7 +139,7 @@ func (s *Service) Get(ctx context.Context, slug string) (Product, error) {
 		_ = json.Unmarshal(v.Attrs, &attrs)
 		out.Variants = append(out.Variants, Variant{ID: v.ID, SKU: v.Sku, Attrs: attrs, MrpPaise: v.MrpPaise, PricePaise: v.PricePaise})
 	}
-	imgs, err := s.Q.ListProductImages(ctx, p.ID)
+	imgs, err := product.ImagesOf(ctx, s.Q, p.ID)
 	if err != nil {
 		return Product{}, err
 	}
@@ -190,56 +189,20 @@ type LaunchBanner struct {
 	DealRemaining  int32     `json:"dealRemaining"`
 }
 
-// ElectronRules are the earning rules from settings (BRD 4; config table).
-type ElectronRules struct {
-	NonMemberMinPaise, NonMemberBps, MemberMinPaise, MemberBps int64
-}
-
-// Earn returns Electrons (1 = ₹1) for a price, rounded up, or 0 below the minimum.
-func (r ElectronRules) Earn(pricePaise int64, member bool) int64 {
-	min, bps := r.NonMemberMinPaise, r.NonMemberBps
-	if member {
-		min, bps = r.MemberMinPaise, r.MemberBps
-	}
-	if pricePaise < min || bps <= 0 {
-		return 0
-	}
-	return int64(math.Ceil(float64(pricePaise) * float64(bps) / 10000 / 100))
-}
-
-func (s *Service) rules(ctx context.Context) ElectronRules { return Rules(ctx, s.Q) }
-
-// Rules loads the Electron earning rules from settings, with BRD defaults.
-func Rules(ctx context.Context, q *store.Queries) ElectronRules {
-	r := ElectronRules{NonMemberMinPaise: 250000, NonMemberBps: 50, MemberMinPaise: 80000, MemberBps: 200}
-	for key, dst := range map[string]*int64{
-		"electrons.nonmember.min_paise": &r.NonMemberMinPaise, "electrons.nonmember.rate_bps": &r.NonMemberBps,
-		"electrons.member.min_paise": &r.MemberMinPaise, "electrons.member.rate_bps": &r.MemberBps,
-	} {
-		if c, err := q.GetConfig(ctx, key); err == nil {
-			var n int64
-			if json.Unmarshal(c.Value, &n) == nil {
-				*dst = n
-			}
-		}
-	}
-	return r
-}
-
 // LiveBlock returns price, stock, Electrons and actions for this viewer.
 func (s *Service) LiveBlock(ctx context.Context, productID uuid.UUID, viewer *auth.Claims) (Live, error) {
-	row, err := s.Q.GetPublicProductByID(ctx, productID)
+	row, err := product.PublishedByID(ctx, s.Q, productID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Live{}, httpx.ErrNotFound
 	}
 	if err != nil {
 		return Live{}, err
 	}
-	vars, err := s.Q.ListVariants(ctx, productID)
+	vars, err := product.VariantsOf(ctx, s.Q, productID)
 	if err != nil {
 		return Live{}, err
 	}
-	rules := s.rules(ctx)
+	rules := electrons.LoadRules(ctx, s.Q)
 	out := Live{Variants: []LiveVariant{}, Viewer: "ANONYMOUS", Saved: []uuid.UUID{}}
 	anyStock := false
 	for _, v := range vars {
@@ -257,11 +220,9 @@ func (s *Service) LiveBlock(ctx context.Context, productID uuid.UUID, viewer *au
 	}
 	out.Actions = actions(role, viewer, row.SellerAccount, productID, anyStock)
 	if role == auth.RoleBuyer {
-		if ok, err := s.Q.IsMember(ctx, viewer.Subject); err == nil {
-			out.IsMember = ok
-		}
+		out.IsMember = membership.IsMember(ctx, s.Q, viewer.Subject)
 	}
-	if l, err := s.Q.ActiveLaunchForProduct(ctx, productID); err == nil {
+	if l := launch.Next(ctx, s.Q, productID); l != nil {
 		out.Launch = &LaunchBanner{ID: l.ID, Status: string(l.Status), StartsAt: l.StartsAt, DealPricePaise: l.DealPricePaise, DealRemaining: l.DealRemaining}
 	}
 	if role == auth.RoleBuyer && s.Saved != nil {

@@ -17,7 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/pdp"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/electrons"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/db"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/httpx"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/store"
@@ -202,7 +202,7 @@ func (s *Service) view(ctx context.Context, o Owner) (Cart, error) {
 		}
 	}
 	out.SavingsPaise = out.MrpTotalPaise - out.SubtotalPaise
-	rules := pdp.Rules(ctx, s.Q)
+	rules := electrons.LoadRules(ctx, s.Q)
 	out.ElectronsNonMember = rules.Earn(out.SubtotalPaise, false)
 	out.ElectronsMember = rules.Earn(out.SubtotalPaise, true)
 	out.CanCheckout = ok

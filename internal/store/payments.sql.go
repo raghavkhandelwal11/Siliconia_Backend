@@ -360,40 +360,6 @@ func (q *Queries) MarkRefundDone(ctx context.Context, arg MarkRefundDoneParams) 
 	return i, err
 }
 
-const markWebhookProcessed = `-- name: MarkWebhookProcessed :exec
-UPDATE webhook_events SET processed_at = now() WHERE provider = $1 AND event_id = $2
-`
-
-type MarkWebhookProcessedParams struct {
-	Provider string `json:"provider"`
-	EventID  string `json:"eventId"`
-}
-
-func (q *Queries) MarkWebhookProcessed(ctx context.Context, arg MarkWebhookProcessedParams) error {
-	_, err := q.db.Exec(ctx, markWebhookProcessed, arg.Provider, arg.EventID)
-	return err
-}
-
-const recordWebhook = `-- name: RecordWebhook :one
-INSERT INTO webhook_events (provider, event_id, payload) VALUES ($1, $2, $3)
-ON CONFLICT DO NOTHING
-RETURNING provider
-`
-
-type RecordWebhookParams struct {
-	Provider string `json:"provider"`
-	EventID  string `json:"eventId"`
-	Payload  []byte `json:"payload"`
-}
-
-// Returns a row only the first time an event arrives (dedupe).
-func (q *Queries) RecordWebhook(ctx context.Context, arg RecordWebhookParams) (string, error) {
-	row := q.db.QueryRow(ctx, recordWebhook, arg.Provider, arg.EventID, arg.Payload)
-	var provider string
-	err := row.Scan(&provider)
-	return provider, err
-}
-
 const refundedTotal = `-- name: RefundedTotal :one
 SELECT coalesce(sum(amount_paise), 0)::bigint FROM refunds WHERE payment_id = $1 AND status <> 'FAILED'
 `

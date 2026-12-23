@@ -15,6 +15,7 @@ import (
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/db"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/httpx"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/pdf"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/seller"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/store"
 )
 
@@ -57,7 +58,7 @@ func (s *Service) Invoice(ctx context.Context, v Viewer, id uuid.UUID) ([]byte, 
 		if d.InvoiceNo != nil {
 			return nil
 		}
-		n, err := q.NextInvoiceNumber(ctx, d.SellerID)
+		n, err := seller.NextInvoice(ctx, q, d.SellerID)
 		if err != nil {
 			return err
 		}
