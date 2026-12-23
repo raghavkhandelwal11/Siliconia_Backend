@@ -96,7 +96,19 @@ type Service struct {
 // made since the last search. Usually there is nothing to do and this is one
 // index lookup. If it fails, search still answers from the rows it has.
 func (s *Service) fresh(ctx context.Context) {
-	const batch = 5000
+	const (
+		batch = 5000
+		bulk  = 1000 // from here the table's statistics are out of date
+	)
+	changed := 0
+	defer func() {
+		if changed < bulk {
+			return
+		}
+		if _, err := s.Pool.Exec(ctx, "SELECT tune_product_listings()"); err != nil {
+			slog.WarnContext(ctx, "listing statistics", "err", err)
+		}
+	}()
 	for range 20 {
 		var taken int
 		err := s.Pool.QueryRow(ctx, "SELECT CASE WHEN EXISTS (SELECT 1 FROM listing_dirty) THEN refresh_product_listings($1) ELSE 0 END", batch).Scan(&taken)
@@ -104,6 +116,7 @@ func (s *Service) fresh(ctx context.Context) {
 			slog.WarnContext(ctx, "listing refresh", "err", err)
 			return
 		}
+		changed += taken
 		if taken < batch {
 			return
 		}
