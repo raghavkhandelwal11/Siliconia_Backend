@@ -177,7 +177,11 @@ func main() {
 	})
 	console := &admin.Service{Pool: pool, Q: q, Box: box, Payout: prog.Payout, Log: log}
 	gateway := paymentprovider.NewSim(cfg.SimPayURL, cfg.SimPayAPIKey, []byte(cfg.SimPayWebhookSecret))
-	monitor := &admin.Monitor{Svc: console, APIURL: cfg.SyntheticAPIURL, Client: &http.Client{Timeout: 10 * time.Second},
+	webURL := "" // only a public site is checked, not a developer's own machine
+	if strings.HasPrefix(cfg.PublicBaseURL, "https://") {
+		webURL = strings.TrimRight(cfg.PublicBaseURL, "/")
+	}
+	monitor := &admin.Monitor{Svc: console, APIURL: cfg.SyntheticAPIURL, WebURL: webURL, Client: &http.Client{Timeout: 10 * time.Second},
 		Sims: map[string]string{"sim-pay": cfg.SimPayURL, "sim-ship": cfg.SimShipURL, "sim-kyc": cfg.SimKYCURL, "sim-payout": cfg.SimPayoutURL}}
 	mux.HandleFunc(jobs.TypePayoutBatch, func(ctx context.Context, _ *asynq.Task) error {
 		id, err := console.CreateBatch(ctx, nil)

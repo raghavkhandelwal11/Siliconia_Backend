@@ -24,6 +24,7 @@ import (
 type Monitor struct {
 	Svc    *Service
 	APIURL string            // e.g. http://api:8080
+	WebURL string            // the shop's public address; empty skips the check
 	Sims   map[string]string // name → base URL with /healthz
 	Client *http.Client
 }
@@ -55,8 +56,10 @@ func (m *Monitor) get(ctx context.Context, u string, out any) error {
 	return json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(out)
 }
 
-// Checks lists the probes: API readiness, catalogue, search, a product page
-// and each simulator.
+// Checks lists the probes: API readiness, catalogue, search, a product page,
+// the shop's home page and each simulator. Opening the home page every five
+// minutes also keeps the host's page function running: after a quiet spell
+// its first visitor waited about 5 seconds (assessment v2, P4).
 func (m *Monitor) Checks() []Check {
 	api := m.APIURL + "/api/v1"
 	cs := []Check{
@@ -77,6 +80,9 @@ func (m *Monitor) Checks() []Check {
 			}
 			return m.get(ctx, api+"/products/"+url.PathEscape(res.Items[0].Slug), nil)
 		}},
+	}
+	if m.WebURL != "" {
+		cs = append(cs, Check{"web", func(ctx context.Context) error { return m.get(ctx, m.WebURL+"/", nil) }})
 	}
 	for name, base := range m.Sims {
 		u := base + "/healthz"
