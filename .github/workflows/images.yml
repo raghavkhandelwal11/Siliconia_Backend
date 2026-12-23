@@ -11,6 +11,8 @@ on:
 permissions:
   contents: read
   packages: write
+  id-token: write # proves to Sigstore that this workflow signs
+  attestations: write
 
 concurrency:
   group: images
@@ -28,7 +30,8 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      - id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           platforms: linux/amd64,linux/arm64
@@ -42,3 +45,10 @@ jobs:
             ghcr.io/raghavkhandelwal11/siliconia-backend:main
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      # Signs the image (assessment E4). Check a copy with:
+      #   gh attestation verify oci://ghcr.io/raghavkhandelwal11/siliconia-backend:main --owner raghavkhandelwal11
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/raghavkhandelwal11/siliconia-backend
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
