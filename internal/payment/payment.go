@@ -17,6 +17,7 @@ import (
 
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/db"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/httpx"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/ids"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/outbox"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/whsig"
 	provider "github.com/raghavkhandelwal11/Siliconia_Backend/internal/provider/payment"
@@ -65,7 +66,7 @@ type Checkout struct {
 func (s *Service) Start(ctx context.Context, purpose, ref string, account *uuid.UUID, amount int64, mandate bool, returnURL string) (Checkout, error) {
 	p, err := s.Q.GetPaymentByRef(ctx, ref)
 	if errors.Is(err, pgx.ErrNoRows) {
-		id, _ := uuid.NewV7()
+		id := ids.New()
 		p, err = s.Q.CreatePayment(ctx, store.CreatePaymentParams{ID: id, Purpose: purpose, Ref: ref, AccountID: account, Provider: s.Provider.Name(), AmountPaise: amount})
 	}
 	if err != nil {
@@ -93,7 +94,7 @@ func (s *Service) Start(ctx context.Context, purpose, ref string, account *uuid.
 func (s *Service) ChargeMandate(ctx context.Context, purpose, ref string, account *uuid.UUID, amount int64, mandateID string) (uuid.UUID, error) {
 	p, err := s.Q.GetPaymentByRef(ctx, ref)
 	if errors.Is(err, pgx.ErrNoRows) {
-		id, _ := uuid.NewV7()
+		id := ids.New()
 		p, err = s.Q.CreatePayment(ctx, store.CreatePaymentParams{ID: id, Purpose: purpose, Ref: ref, AccountID: account, Provider: s.Provider.Name(), AmountPaise: amount})
 	}
 	if err != nil {
@@ -133,7 +134,7 @@ func RequestRefund(ctx context.Context, q *store.Queries, paymentID uuid.UUID, a
 	if done+amount > p.AmountPaise {
 		return store.Refund{}, httpx.NewError(http.StatusConflict, "REFUND_TOO_LARGE", "The refund is more than what was paid")
 	}
-	id, _ := uuid.NewV7()
+	id := ids.New()
 	return q.CreateRefund(ctx, store.CreateRefundParams{ID: id, PaymentID: paymentID, Ref: ref, AmountPaise: amount, Electrons: electrons, Reason: &reason})
 }
 

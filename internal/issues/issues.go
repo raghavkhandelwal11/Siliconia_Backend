@@ -117,7 +117,7 @@ func (s *Service) Create(ctx context.Context, buyer uuid.UUID, in Raise) (Issue,
 				return httpx.ErrValidation.WithDetail("That item is not part of this order")
 			}
 		}
-		id, _ = uuid.NewV7()
+		id = ids.New()
 		is, err := q.CreateIssue(ctx, store.CreateIssueParams{ID: id, Number: ids.Readable("IS", time.Now()), BuyerID: buyer, OrderID: o.ID,
 			OrderItemID: in.OrderItemID, Type: in.Type})
 		if err != nil {

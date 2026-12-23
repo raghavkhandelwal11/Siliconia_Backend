@@ -21,6 +21,7 @@ import (
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/crypto"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/db"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/httpx"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/ids"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/ratelimit"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/provider/messaging"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/store"
@@ -179,7 +180,7 @@ func (s *Service) VerifySignInOTP(ctx context.Context, challengeID uuid.UUID, co
 				fail = ErrAdminSignUp
 				return nil
 			}
-			id, _ := uuid.NewV7()
+			id := ids.New()
 			now := s.now()
 			approval := store.ApprovalStatusDRAFT
 			if role == RoleBuyer {
@@ -567,7 +568,7 @@ func (s *Service) CreateAdmin(ctx context.Context, rawPhone, name string) (store
 	if !ok {
 		return store.Account{}, ErrPhoneInvalid
 	}
-	id, _ := uuid.NewV7()
+	id := ids.New()
 	now := s.now()
 	acc, err := s.Q.CreateAccount(ctx, store.CreateAccountParams{
 		ID: id, Role: store.AccountRoleADMIN, PhoneE164: &phone, PhoneVerifiedAt: &now, Name: name, Approval: store.ApprovalStatusAPPROVED,

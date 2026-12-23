@@ -12,6 +12,7 @@ import (
 
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/db"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/httpx"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/ids"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/store"
 )
 
@@ -117,7 +118,7 @@ func (s *Service) SaveAddress(ctx context.Context, buyer uuid.UUID, id *uuid.UUI
 			}
 		}
 		if id == nil {
-			newID, _ := uuid.NewV7()
+			newID := ids.New()
 			out, err = q.CreateAddress(ctx, store.CreateAddressParams{ID: newID, AccountID: buyer, Name: in.Name, Phone: in.Phone, Line1: in.Line1,
 				Line2: in.Line2, City: in.City, State: in.State, Pincode: in.Pincode, IsDefault: makeDefault})
 			return err

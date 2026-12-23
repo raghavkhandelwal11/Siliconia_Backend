@@ -89,6 +89,43 @@ func TestAppRoleRefreshesListings(t *testing.T) {
 	}
 }
 
+// After a bulk load the first search refreshes the table's statistics itself
+// (assessment v2, N1), and the app's role, which owns nothing, may do so.
+func TestBulkLoadRefreshesStatistics(t *testing.T) {
+	f := setup(t)
+	s := f.seller("9866666666")
+	f.add(s, item{"laptops", "Bulk 0", "Aero", false, map[string]any{"processor": "X1", "ram_gb": 16.0, "storage_gb": 512.0, "display_in": 14.0}, 6999900, 3, true})
+	for _, q := range []string{
+		`INSERT INTO products (id, seller_id, category_id, slug, name, brand, model, description, specs, status, published_at)
+		 SELECT gen_random_uuid(), p.seller_id, p.category_id, 'bulk-' || i, 'Bulk ' || i, p.brand, p.model, p.description, p.specs, 'ACTIVE', now()
+		 FROM products p, generate_series(1, 1200) i WHERE p.name = 'Bulk 0'`,
+		`INSERT INTO variants (id, product_id, sku, mrp_paise, price_paise, position)
+		 SELECT gen_random_uuid(), id, 'V-' || slug, 200000, 100000, 1 FROM products WHERE name <> 'Bulk 0'`,
+	} {
+		if _, err := f.pool.Exec(f.ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, r := f.get("q=bulk"); r.Total != 1201 {
+		t.Fatalf("total %d", r.Total)
+	}
+	var rows float64
+	if err := f.pool.QueryRow(f.ctx, `SELECT reltuples FROM pg_class WHERE relname = 'product_listings'`).Scan(&rows); err != nil || rows != 1201 {
+		t.Fatalf("statistics know %v rows, want 1201: %v", rows, err)
+	}
+	tx, err := f.pool.Begin(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(f.ctx) }()
+	if _, err := tx.Exec(f.ctx, `SET LOCAL ROLE siliconia_app`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(f.ctx, `SELECT tune_product_listings()`); err != nil {
+		t.Fatalf("as the app role: %v", err)
+	}
+}
+
 // Walking a listing by cursor shows every product once, in the same order as
 // one long page, for every sort and with ties; bad cursors are refused.
 func TestCursorPaging(t *testing.T) {

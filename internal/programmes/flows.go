@@ -19,6 +19,7 @@ import (
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/electrons"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/db"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/httpx"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/ids"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/outbox"
 	shipprovider "github.com/raghavkhandelwal11/Siliconia_Backend/internal/provider/shipping"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/store"
@@ -43,7 +44,7 @@ func (s *Service) RequestDemo(ctx context.Context, creator, productID uuid.UUID,
 	if err != nil {
 		return store.DemoRequest{}, err
 	}
-	d, err := s.Q.CreateDemo(ctx, store.CreateDemoParams{ID: newID(), CreatorID: creator, ProductID: productID, SellerID: seller, Note: strings.TrimSpace(note)})
+	d, err := s.Q.CreateDemo(ctx, store.CreateDemoParams{ID: ids.New(), CreatorID: creator, ProductID: productID, SellerID: seller, Note: strings.TrimSpace(note)})
 	if unique(err) {
 		return store.DemoRequest{}, httpx.NewError(http.StatusConflict, "DEMO_EXISTS", "You already asked for a demo of this product")
 	}
@@ -179,7 +180,7 @@ func (s *Service) PostCreatorReview(ctx context.Context, creator, productID uuid
 			return err
 		}
 		media, _ := json.Marshal(in.Videos)
-		out, err = q.CreateCreatorReview(ctx, store.CreateCreatorReviewParams{ID: newID(), CreatorID: creator, ProductID: productID,
+		out, err = q.CreateCreatorReview(ctx, store.CreateCreatorReviewParams{ID: ids.New(), CreatorID: creator, ProductID: productID,
 			Rating: in.Rating, Body: in.Body, Media: media})
 		if unique(err) {
 			return httpx.NewError(http.StatusConflict, "ALREADY_REVIEWED", "You've already reviewed this product. Edit your review instead")
@@ -379,7 +380,7 @@ func (s *Service) RequestCashout(ctx context.Context, creator uuid.UUID, amount 
 	err = db.InTx(ctx, s.Pool, func(tx pgx.Tx) error {
 		q := s.Q.WithTx(tx)
 		var err error
-		if c, err = q.CreateCashout(ctx, store.CreateCashoutParams{ID: newID(), CreatorID: creator, Electrons: amount}); err != nil {
+		if c, err = q.CreateCashout(ctx, store.CreateCashoutParams{ID: ids.New(), CreatorID: creator, Electrons: amount}); err != nil {
 			return err
 		}
 		return electrons.Spend(ctx, q, creator, amount, "CASHOUT_HOLD", "CASHOUT", c.ID)
@@ -539,7 +540,7 @@ func (s *Service) AddInvestment(ctx context.Context, promoter, seller uuid.UUID,
 	if _, err := s.Q.GetSellerPickup(ctx, seller); err != nil {
 		return httpx.ErrValidation.WithDetail("Choose a seller on Siliconics")
 	}
-	_, err := s.Q.AddInvestment(ctx, store.AddInvestmentParams{ID: newID(), PromoterID: promoter, SellerID: seller, ProofNote: proof})
+	_, err := s.Q.AddInvestment(ctx, store.AddInvestmentParams{ID: ids.New(), PromoterID: promoter, SellerID: seller, ProofNote: proof})
 	return err
 }
 

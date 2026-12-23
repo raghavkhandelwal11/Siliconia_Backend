@@ -108,7 +108,7 @@ func (s *Service) Create(ctx context.Context, buyer, itemID uuid.UUID, in Reques
 		case it.ReturnWindowEndsAt == nil || time.Now().After(*it.ReturnWindowEndsAt):
 			return ErrWindowClosed
 		}
-		id, _ := uuid.NewV7()
+		id := ids.New()
 		r, err = q.CreateReturn(ctx, store.CreateReturnParams{ID: id, Number: ids.Readable("RT", time.Now()), OrderItemID: itemID,
 			SubOrderID: it.SubOrderID, BuyerID: buyer, SellerID: it.SellerID, Type: in.Type, Reason: in.Reason, Note: in.Note})
 		var pgErr *pgconn.PgError
@@ -324,11 +324,11 @@ func (s *Service) receive(ctx context.Context, tx pgx.Tx, q *store.Queries, r st
 			if err := q.CommitReservedStock(ctx, store.CommitReservedStockParams{ID: it.LotID, Qty: it.Qty}); err != nil {
 				return nil, err
 			}
-			subID, _ := uuid.NewV7()
+			subID := ids.New()
 			if _, err := q.CreateReplacementSubOrder(ctx, store.CreateReplacementSubOrderParams{ID: subID, OrderID: it.OrderID, SellerID: it.SellerID, ReplacesItemID: &it.ID}); err != nil {
 				return nil, err
 			}
-			newItem, _ := uuid.NewV7()
+			newItem := ids.New()
 			if err := q.CopyItemAsReplacement(ctx, store.CopyItemAsReplacementParams{NewID: newItem, SubOrderID: subID, ItemID: it.ID}); err != nil {
 				return nil, err
 			}

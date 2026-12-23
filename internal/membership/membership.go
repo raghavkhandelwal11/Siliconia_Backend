@@ -123,7 +123,7 @@ func (s *Service) Purchase(ctx context.Context, account uuid.UUID, useElectrons 
 			status = "PAID"
 		}
 		var err error
-		p, err = q.CreateMembershipPurchase(ctx, store.CreateMembershipPurchaseParams{ID: newID(), Ref: ids.Readable("MB", time.Now()), AccountID: account,
+		p, err = q.CreateMembershipPurchase(ctx, store.CreateMembershipPurchaseParams{ID: ids.New(), Ref: ids.Readable("MB", time.Now()), AccountID: account,
 			Kind: "PURCHASE", ElectronsUsed: useElectrons, AmountPaise: amount, AutoRenew: autoRenew, Status: status})
 		if err != nil {
 			return err
@@ -154,13 +154,8 @@ func (s *Service) Purchase(ctx context.Context, account uuid.UUID, useElectrons 
 	return Checkout{PurchaseID: p.ID, CheckoutURL: co.CheckoutURL, Status: "PENDING_PAYMENT"}, nil
 }
 
-func newID() uuid.UUID {
-	id, _ := uuid.NewV7()
-	return id
-}
-
 func activate(ctx context.Context, tx pgx.Tx, q *store.Queries, account uuid.UUID, autoRenew bool, mandate *string, ref string) error {
-	m, err := q.ActivateMembership(ctx, store.ActivateMembershipParams{ID: newID(), AccountID: account, AutoRenew: autoRenew && mandate != nil, MandateID: mandate})
+	m, err := q.ActivateMembership(ctx, store.ActivateMembershipParams{ID: ids.New(), AccountID: account, AutoRenew: autoRenew && mandate != nil, MandateID: mandate})
 	if err != nil {
 		return err
 	}
@@ -292,7 +287,7 @@ func (s *Service) Renew(ctx context.Context) (charged, lapsed int, err error) {
 				continue
 			}
 			ref := fmt.Sprintf("RN-%s-%s-%d", m.ID.String()[:8], m.ExpiresAt.Format("060102"), m.RenewAttempts+1)
-			if _, err := q.CreateMembershipPurchase(ctx, store.CreateMembershipPurchaseParams{ID: newID(), Ref: ref, AccountID: m.AccountID,
+			if _, err := q.CreateMembershipPurchase(ctx, store.CreateMembershipPurchaseParams{ID: ids.New(), Ref: ref, AccountID: m.AccountID,
 				Kind: "RENEWAL", AmountPaise: f, AutoRenew: true, Status: "PENDING"}); err != nil {
 				return err
 			}

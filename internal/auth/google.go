@@ -13,12 +13,12 @@ import (
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"golang.org/x/oauth2"
 
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/db"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/httpx"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/ids"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/store"
 )
 
@@ -165,7 +165,7 @@ func (s *Service) SignInGoogle(ctx context.Context, subject, email, name string,
 		acc, err := q.GetAccountByGoogleRole(ctx, store.GetAccountByGoogleRoleParams{GoogleSub: &subject, Role: store.AccountRole(role)})
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
-			id, _ := uuid.NewV7()
+			id := ids.New()
 			approval := store.ApprovalStatusDRAFT
 			if role == RoleBuyer {
 				approval = store.ApprovalStatusAPPROVED

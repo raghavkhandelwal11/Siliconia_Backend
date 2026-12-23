@@ -26,6 +26,7 @@ import (
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/membership"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/db"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/httpx"
+	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/ids"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/outbox"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/platform/ratelimit"
 	"github.com/raghavkhandelwal11/Siliconia_Backend/internal/store"
@@ -78,11 +79,6 @@ func (s *Service) now() time.Time {
 		return s.Now()
 	}
 	return time.Now()
-}
-
-func newID() uuid.UUID {
-	id, _ := uuid.NewV7()
-	return id
 }
 
 func cfgInt(ctx context.Context, q *store.Queries, key string, def int64) int64 {
@@ -186,7 +182,7 @@ func (s *Service) Create(ctx context.Context, admin uuid.UUID, d Draft) (store.L
 	if d.NormalSaleMode == "SCHEDULED" {
 		normalAt = d.NormalSaleAt
 	}
-	return s.Q.CreateLaunch(ctx, store.CreateLaunchParams{ID: newID(), ProductID: d.ProductID, VariantID: d.VariantID, SellerID: d.SellerID,
+	return s.Q.CreateLaunch(ctx, store.CreateLaunchParams{ID: ids.New(), ProductID: d.ProductID, VariantID: d.VariantID, SellerID: d.SellerID,
 		UnitsBought: d.UnitsBought, UnitCostPaise: d.UnitCostPaise, NormalPricePaise: d.NormalPricePaise, DealDiscountBps: d.DealDiscountBps,
 		DealPricePaise: price, MinProfitBps: d.MinProfitBps, DealUnits: int32(k), PerMemberLimit: d.PerMemberLimit, StartsAt: d.StartsAt,
 		NormalSaleMode: d.NormalSaleMode, NormalSaleAt: normalAt, WaitingRoomRps: d.WaitingRoomRPS, CreatedBy: admin})
@@ -207,12 +203,12 @@ func (s *Service) Schedule(ctx context.Context, id uuid.UUID) error {
 			return httpx.NewError(http.StatusConflict, "INVALID_TRANSITION", "Only drafts can be scheduled")
 		}
 		cost := l.UnitCostPaise
-		deal, err := q.CreateLaunchLot(ctx, store.CreateLaunchLotParams{ID: newID(), VariantID: l.VariantID, OwnerSellerID: l.SellerID,
+		deal, err := q.CreateLaunchLot(ctx, store.CreateLaunchLotParams{ID: ids.New(), VariantID: l.VariantID, OwnerSellerID: l.SellerID,
 			Kind: store.LotKindLAUNCHDEAL, LaunchID: &l.ID, Quantity: l.DealUnits, UnitCostPaise: &cost})
 		if err != nil {
 			return err
 		}
-		normal, err := q.CreateLaunchLot(ctx, store.CreateLaunchLotParams{ID: newID(), VariantID: l.VariantID, OwnerSellerID: l.SellerID,
+		normal, err := q.CreateLaunchLot(ctx, store.CreateLaunchLotParams{ID: ids.New(), VariantID: l.VariantID, OwnerSellerID: l.SellerID,
 			Kind: store.LotKindLAUNCHNORMAL, LaunchID: &l.ID, Quantity: l.UnitsBought - l.DealUnits, UnitCostPaise: &cost})
 		if err != nil {
 			return err
@@ -355,7 +351,7 @@ func (s *Service) Reserve(ctx context.Context, acc, id uuid.UUID, qty int32, pas
 		} else if n == 0 {
 			return ErrLimit
 		}
-		c, err = q.CreateClaim(ctx, store.CreateClaimParams{ID: newID(), LaunchID: id, AccountID: acc, Qty: qty, HeldUntil: s.now().Add(hold)})
+		c, err = q.CreateClaim(ctx, store.CreateClaimParams{ID: ids.New(), LaunchID: id, AccountID: acc, Qty: qty, HeldUntil: s.now().Add(hold)})
 		return err
 	})
 	if err != nil {
